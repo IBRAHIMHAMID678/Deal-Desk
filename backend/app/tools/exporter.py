@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -13,9 +14,7 @@ from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.config import BASE_DIR
-
-EXPORT_ROOT = BASE_DIR / "exports"
+EXPORT_ROOT = Path(tempfile.gettempdir()) / "dealdesk_exports"
 
 
 def _safe_slug(name: str) -> str:
@@ -271,20 +270,19 @@ def generate_pdf_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> byt
 
 
 def export_all_for_deal(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> Dict[str, str]:
-    """Generates PDF, DOCX, and CSV files on disk and returns download metadata."""
+    """Generates PDF, DOCX, and CSV filenames (and writes to /tmp when writable)."""
     slug = _safe_slug(deal.get("prospect_name", "deal"))
-    out_dir = _deal_export_dir(deal["id"])
-
-    pdf_path = out_dir / f"{slug}_Proposal.pdf"
-    docx_path = out_dir / f"{slug}_Proposal.docx"
-    csv_path = out_dir / f"{slug}_Pricing.csv"
-
-    pdf_path.write_bytes(generate_pdf_bytes(deal, files))
-    docx_path.write_bytes(generate_docx_bytes(deal, files))
-    csv_path.write_bytes(generate_csv_bytes(deal))
-
-    return {
-        "pdf": pdf_path.name,
-        "docx": docx_path.name,
-        "csv": csv_path.name,
+    names = {
+        "pdf": f"{slug}_Proposal.pdf",
+        "docx": f"{slug}_Proposal.docx",
+        "csv": f"{slug}_Pricing.csv",
     }
+    try:
+        out_dir = _deal_export_dir(deal["id"])
+        (out_dir / names["pdf"]).write_bytes(generate_pdf_bytes(deal, files))
+        (out_dir / names["docx"]).write_bytes(generate_docx_bytes(deal, files))
+        (out_dir / names["csv"]).write_bytes(generate_csv_bytes(deal))
+    except OSError:
+        # Read-only serverless filesystems still serve exports in-memory via /api/deals/{id}/export/{fmt}
+        pass
+    return names
