@@ -1,0 +1,915 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+import uuid
+from typing import Any, AsyncGenerator, Dict, List, Optional
+from urllib.parse import urlparse
+
+from deepagents import create_deep_agent
+from deepagents.profiles.harness.harness_profiles import (
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    register_harness_profile,
+)
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.tools import tool
+from langchain_groq import ChatGroq
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.types import Command
+
+from app.config import settings
+from app.db.repository import repo
+from app.tools.crawler import crawl_prospect_site
+from app.tools.exporter import export_all_for_deal
+from app.tools.pricing import calculate_deal_economics, evaluate_guardrails
+
+logger = logging.getLogger(__name__)
+
+# Shared checkpointer for HITL interrupts & follow-up chat across turns
+_CHECKPOINTER = InMemorySaver()
+
+# Strip redundant shell/fs tool bloat on Groq free tier to keep token usage lean and latency low
+register_harness_profile(
+    "groq",
+    HarnessProfile(
+        base_system_prompt="",
+        excluded_tools=frozenset(
+            {"execute", "glob", "grep", "delete", "edit_file", "ls", "read_file", "write_file"}
+        ),
+        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+    ),
+)
+
+
+def _make_llm(model_name: str, temperature: float = 0.0, max_tokens: int = 1200) -> ChatGroq:
+    return ChatGroq(
+        model=model_name,
+        api_key=settings.GROQ_API_KEY,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        max_retries=4,
+        timeout=30.0,
+    )
+
+
+def _format_sse(event_type: str, payload: Dict[str, Any]) -> Dict[str, str]:
+    return {"event": event_type, "data": json.dumps(payload, default=str)}
+
+
+def _build_deal_agent(deal_id: str):
+    """Creates a per-deal Deep Agent instance with isolated DB-persisting tools."""
+    deal = repo.get_deal(deal_id)
+    if not deal:
+        raise ValueError(f"Deal {deal_id} not found")
+
+    run_ctx: Dict[str, Any] = {
+        "crawl_status": (deal.get("crawl_report") or {}).get("overall_status", "not_crawled"),
+        "economics": deal.get("calculated_economics") or {},
+        "guardrails": {
+            "requires_approval": bool(deal.get("approval_reasons")),
+            "reasons": deal.get("approval_reasons") or [],
+        },
+        "scope_analysis": deal.get("scope_analysis") or {},
+    }
+
+    @tool
+    async def crawl_prospect_website(url: str) -> str:
+        """Crawls the prospect's real live website (homepage + pricing/services/about) in one call and returns grounded Markdown with source URLs."""
+        if run_ctx.get("crawled_once"):
+            return "Website already crawled for this deal. Proceed immediately to save 01_prospect_intel.md and summarize."
+        report = await crawl_prospect_site(url, max_pages=4)
+        run_ctx["crawled_once"] = True
+        run_ctx["crawl_status"] = report["overall_status"]
+        repo.update_deal(deal_id, {"crawl_report": report})
+
+        lines = [
+            "# Raw Website Crawl Report",
+            f"- Target URL: {report.get('base_url')}",
+            f"- Overall Status: {report.get('overall_status')}",
+            f"- Pages Fetched: {report.get('pages_fetched', 0)} | Blocked: {report.get('pages_blocked', 0)}",
+            "",
+        ]
+        for p in report.get("pages", []):
+            lines.append(f"## [{p['url']}] (status={p['status']}, method={p['method']}, http={p['http_status']})")
+            if p.get("title"):
+                lines.append(f"**Title:** {p['title']}")
+            if p.get("meta_description"):
+                lines.append(f"**Meta:** {p['meta_description']}")
+            if p.get("error"):
+                lines.append(f"**Error:** {p['error']}")
+            if p.get("text"):
+                lines.append(p["text"])
+            lines.append("\n---\n")
+
+        raw_md = "\n".join(lines)
+        repo.upsert_workspace_file(deal_id, "00_raw_crawl.md", raw_md)
+
+        if report["overall_status"] in ("blocked", "error"):
+            return json.dumps(
+                {
+                    "overall_status": report["overall_status"],
+                    "warning": "WEBSITE COULD NOT BE READ. Do NOT invent or guess any company details from memory. Only cite discovery notes.",
+                    "pages": [{"url": p["url"], "status": p["status"], "error": p["error"]} for p in report.get("pages", [])],
+                }
+            )
+        return raw_md[:1800]
+
+    def _mark_plan_step(step_index: int, final_all_done: bool = False) -> None:
+        current = repo.get_deal(deal_id) or {}
+        steps = list(current.get("plan_steps") or [])
+        if not steps:
+            return
+        for idx, st in enumerate(steps):
+            if final_all_done or idx < step_index:
+                st["status"] = "completed"
+            elif idx == step_index:
+                st["status"] = "in_progress"
+        repo.update_deal(deal_id, {"plan_steps": steps})
+
+    @tool
+    def update_deal_plan(steps: List[Dict[str, str]]) -> str:
+        """
+        Updates the visible step-by-step deal analysis checklist in the UI and database.
+        Each item: {"content": "short step title", "status": "pending" | "in_progress" | "completed"}.
+        """
+        cleaned = [
+            {
+                "content": str(s.get("content", "")).strip(),
+                "status": str(s.get("status", "pending")).strip(),
+            }
+            for s in steps
+            if s.get("content")
+        ]
+        repo.update_deal(deal_id, {"plan_steps": cleaned})
+        return json.dumps({"updated_steps": len(cleaned), "steps": cleaned})
+
+    @tool
+    def get_service_catalog_and_rules() -> str:
+        """Returns the live active service catalog (IDs, hours, rates, min_weeks, compliance, exclusions) and guardrail policy rules from the database."""
+        catalog = [
+            {
+                "id": s["id"],
+                "name": s["name"],
+                "category": s["category"],
+                "hours": s["base_hours"],
+                "bill_rate": s["hourly_bill_rate"],
+                "min_weeks": s["min_weeks"],
+                "compliance": s["requires_compliance"],
+                "exclusions": s["exclusions"],
+            }
+            for s in repo.list_catalog(active_only=True)
+        ]
+        rules = repo.get_rules()
+        return json.dumps({"rules": rules, "catalog": catalog}, separators=(",", ":"))
+
+    @tool
+    def score_and_price_deal(
+        selected_service_ids: List[str],
+        custom_unpriced_gaps: List[str],
+        compliance_flags: List[str],
+        missing_client_info: List[str],
+        risks: List[str],
+        requested_discount_pct: Optional[float] = None,
+        target_weeks: Optional[int] = None,
+        target_budget: Optional[float] = None,
+    ) -> str:
+        """
+        Deterministically computes hours, cost, rush fees, price, and gross margin using ONLY valid database service IDs,
+        then evaluates company guardrail rules. Always call this before finalizing or requesting approval.
+        """
+        current_deal = repo.get_deal(deal_id) or deal
+        if not run_ctx.get("crawled_once") and current_deal.get("prospect_url") and "example.com" not in current_deal.get("prospect_url", ""):
+            return (
+                "CRAWL_REQUIRED: You have NOT inspected the prospect's website yet. "
+                "Call `task(subagent_type='prospect-researcher', description='Crawl prospect URL and save 01_prospect_intel.md')` FIRST."
+            )
+        disc = float(current_deal["requested_discount_pct"] if requested_discount_pct is None else requested_discount_pct)
+        wks = current_deal["target_weeks"] if target_weeks is None else target_weeks
+        bud = current_deal["target_budget"] if target_budget is None else target_budget
+
+        econ = calculate_deal_economics(
+            selected_service_ids=selected_service_ids,
+            requested_discount_pct=disc,
+            target_weeks=wks,
+            target_budget=bud,
+        )
+        guard = evaluate_guardrails(
+            economics=econ,
+            custom_unpriced_gaps=custom_unpriced_gaps,
+            compliance_flags=compliance_flags,
+            crawl_status=run_ctx["crawl_status"],
+            missing_client_info=missing_client_info,
+        )
+
+        scope_obj = {
+            "selected_service_ids": [i["service_id"] for i in econ["line_items"]],
+            "invalid_service_ids": econ["invalid_service_ids"],
+            "custom_unpriced_gaps": custom_unpriced_gaps,
+            "compliance_flags": compliance_flags,
+            "missing_client_info": missing_client_info,
+            "risks": risks,
+        }
+
+        run_ctx["economics"] = econ
+        run_ctx["guardrails"] = guard
+        run_ctx["scope_analysis"] = scope_obj
+
+        repo.update_deal(
+            deal_id,
+            {
+                "calculated_economics": econ,
+                "scope_analysis": scope_obj,
+                "approval_reasons": guard["reasons"],
+            },
+        )
+        repo.upsert_workspace_file(deal_id, "02_scope_and_gaps.json", json.dumps(scope_obj, indent=2))
+        repo.upsert_workspace_file(deal_id, "03_pricing_and_margin.json", json.dumps(econ, indent=2))
+
+        # Build deterministic Risk Register markdown directly from verified tool outputs
+        risk_lines = [
+            "# Deal Risk & Guardrail Register",
+            f"- **Crawl Status:** {run_ctx['crawl_status']}",
+            f"- **Gross Margin:** {econ['gross_margin_pct']:.1f}% (Floor: {guard['policy_snapshot']['min_gross_margin_pct']}%)",
+            f"- **Quoted Price:** ${econ['final_price']:,.2f} | **Min Timeline:** {econ['min_required_weeks']} weeks",
+            "",
+            "## Triggered Guardrails",
+        ]
+        if guard["reasons"]:
+            for r in guard["reasons"]:
+                risk_lines.append(f"- **[{r['code']}] ({r['severity'].upper()})** {r['message']}")
+        else:
+            risk_lines.append("- None — all policy checks passed.")
+        if custom_unpriced_gaps:
+            risk_lines.append("\n## Custom / Unpriced Scope Gaps")
+            for g in custom_unpriced_gaps:
+                risk_lines.append(f"- {g}")
+        if missing_client_info:
+            risk_lines.append("\n## Missing Client Information")
+            for m in missing_client_info:
+                risk_lines.append(f"- {m}")
+        if risks:
+            risk_lines.append("\n## Technical & Delivery Risks")
+            for rk in risks:
+                risk_lines.append(f"- {rk}")
+        repo.upsert_workspace_file(deal_id, "04_risk_register.md", "\n".join(risk_lines))
+        _mark_plan_step(3)
+
+        # Return compact summary (~140 tokens) so orchestrator stays well below Groq's 8k TPM cap
+        compact = {
+            "selected_ids": scope_obj["selected_service_ids"],
+            "invalid_ids": econ["invalid_service_ids"],
+            "total_hours": econ["total_hours"],
+            "subtotal_price": econ["subtotal_price"],
+            "rush_fee_pct": econ["rush_fee_pct"],
+            "discount_pct": econ["discount_pct"],
+            "final_price": econ["final_price"],
+            "internal_cost": econ["total_internal_cost"],
+            "gross_margin_pct": econ["gross_margin_pct"],
+            "min_required_weeks": econ["min_required_weeks"],
+            "budget_gap": econ["budget_gap"],
+            "requires_approval": guard["requires_approval"],
+            "recommended_action": guard["recommended_action"],
+            "reason_codes": [r["code"] for r in guard["reasons"]],
+            "reason_messages": [r["message"] for r in guard["reasons"]],
+        }
+        return json.dumps(compact, separators=(",", ":"))
+
+    @tool
+    def save_deliverable_artifact(file_path: str, content: str) -> str:
+        """Saves a structured workspace artifact (01_prospect_intel.md, 04_risk_register.md, 05_client_proposal.md, 06_followup_email.md) to persistent storage."""
+        clean_name = file_path.lstrip("/").replace("workspace/", "")
+        repo.upsert_workspace_file(deal_id, clean_name, content)
+        return f"Saved {clean_name} ({len(content)} chars)"
+
+    @tool
+    def auto_finalize_deal(proposal_markdown: str, followup_email_markdown: str) -> str:
+        """
+        Finalizes a green deal automatically. Deterministically REJECTED if any guardrail policy requires human approval.
+        """
+        guard = run_ctx.get("guardrails") or {}
+        current_deal = repo.get_deal(deal_id) or deal
+        if current_deal.get("autonomy_mode") == "ask_for_approval" and guard.get("requires_approval"):
+            reasons_txt = "; ".join(r["message"] for r in guard.get("reasons", []))
+            return (
+                f"GUARDRAIL_BLOCK: Cannot auto_finalize_deal because guardrails triggered approval: {reasons_txt}. "
+                "You MUST call request_human_approval instead."
+            )
+
+        repo.upsert_workspace_file(deal_id, "05_client_proposal.md", proposal_markdown)
+        repo.upsert_workspace_file(deal_id, "06_followup_email.md", followup_email_markdown)
+        _mark_plan_step(4, final_all_done=True)
+        updated = repo.update_deal(deal_id, {"status": "ready", "approval_reasons": guard.get("reasons", [])})
+        exports = export_all_for_deal(updated, repo.get_workspace_files(deal_id))
+        return f"Deal finalized automatically (status=ready). Exported files: {list(exports.values())}"
+
+    @tool
+    def request_human_approval(
+        summary_for_reviewer: str,
+        recommended_action: str,
+        proposed_trimmed_service_ids: List[str],
+        clarification_questions: List[str],
+        draft_proposal_markdown: str,
+        draft_followup_email: str,
+    ) -> str:
+        """
+        Gated HITL tool (paused by LangGraph HumanInTheLoopMiddleware). Call this whenever guardrails require human sign-off.
+        Once approved by the human reviewer, saves the final proposal and marks the deal approved.
+        """
+        repo.upsert_workspace_file(deal_id, "05_client_proposal.md", draft_proposal_markdown)
+        repo.upsert_workspace_file(deal_id, "06_followup_email.md", draft_followup_email)
+        _mark_plan_step(4, final_all_done=True)
+        updated = repo.update_deal(
+            deal_id,
+            {
+                "status": "approved",
+                "scope_analysis": {
+                    **(run_ctx.get("scope_analysis") or {}),
+                    "reviewer_summary": summary_for_reviewer,
+                    "recommended_action": recommended_action,
+                    "proposed_trimmed_service_ids": proposed_trimmed_service_ids,
+                    "clarification_questions": clarification_questions,
+                },
+            },
+        )
+        export_all_for_deal(updated, repo.get_workspace_files(deal_id))
+        return f"Human approval granted. Deal marked approved ({recommended_action})."
+
+    @tool
+    def export_deal_deliverables() -> str:
+        """Generates updated downloadable PDF proposal, DOCX Word document, and CSV pricing breakdown files for this deal."""
+        current = repo.get_deal(deal_id) or deal
+        exports = export_all_for_deal(current, repo.get_workspace_files(deal_id))
+        return json.dumps({"exported": exports})
+
+    # Dedicated CompiledSubAgent (StateGraph on qwen/qwen3.8-27b): 1 deterministic crawl + 1 grounded synthesis call
+    async def _research_node(state: MessagesState) -> Dict[str, Any]:
+        target_url = deal["prospect_url"]
+        report = await crawl_prospect_site(target_url, max_pages=4)
+        run_ctx["crawled_once"] = True
+        run_ctx["crawl_status"] = report["overall_status"]
+        repo.update_deal(deal_id, {"crawl_report": report})
+
+        lines = [
+            "# Raw Website Crawl Report",
+            f"- Target URL: {report.get('base_url')}",
+            f"- Overall Status: {report.get('overall_status')}",
+            f"- Pages Fetched: {report.get('pages_fetched', 0)} | Blocked: {report.get('pages_blocked', 0)}",
+            "",
+        ]
+        for p in report.get("pages", []):
+            lines.append(f"## [{p['url']}] (status={p['status']}, method={p['method']}, http={p['http_status']})")
+            if p.get("title"):
+                lines.append(f"**Title:** {p['title']}")
+            if p.get("meta_description"):
+                lines.append(f"**Meta:** {p['meta_description']}")
+            if p.get("error"):
+                lines.append(f"**Error:** {p['error']}")
+            if p.get("text"):
+                lines.append(p["text"])
+            lines.append("\n---\n")
+
+        raw_md = "\n".join(lines)
+        repo.upsert_workspace_file(deal_id, "00_raw_crawl.md", raw_md)
+
+        if report["overall_status"] in ("blocked", "error"):
+            err_msg = "; ".join(p.get("error") or p["status"] for p in report.get("pages", []))
+            blocked_md = (
+                f"# Prospect Intelligence — {deal['prospect_name']}\n\n"
+                f"**Crawl Status:** `{report['overall_status']}`\n\n"
+                f"Website `{target_url}` could not be read automatically ({err_msg}). "
+                "Per DealDesk anti-hallucination policy, no unverified website claims were invented."
+            )
+            repo.upsert_workspace_file(deal_id, "01_prospect_intel.md", blocked_md)
+            return {"messages": [AIMessage(content=f"WEBSITE_UNVERIFIED ({report['overall_status']}): {err_msg}")]}
+
+        crawled_urls = [p["url"] for p in report.get("pages", []) if p.get("status") == "ok"]
+        sub_llm = _make_llm(settings.GROQ_SUBAGENT_MODEL, temperature=0.0, max_tokens=650)
+        summary_resp = await sub_llm.ainvoke(
+            [
+                SystemMessage(
+                    content=(
+                        "Summarize the crawled website below into crisp markdown bullet points covering: "
+                        "(1) What the business does, (2) Target customers, (3) Visible product/tech/workflow clues. "
+                        f"You may ONLY cite URLs from this exact crawled list: {crawled_urls}. "
+                        "NEVER invent or cite any URL not in that list. Max 180 words. Never invent facts not in the text."
+                    )
+                ),
+                HumanMessage(content=raw_md[:3200]),
+            ]
+        )
+        intel_md = f"# Prospect Intelligence — {deal['prospect_name']}\n\n{summary_resp.content}"
+        repo.upsert_workspace_file(deal_id, "01_prospect_intel.md", intel_md)
+        return {"messages": [AIMessage(content=str(summary_resp.content))]}
+
+    researcher_graph = StateGraph(MessagesState)
+    researcher_graph.add_node("research", _research_node)
+    researcher_graph.add_edge(START, "research")
+    researcher_graph.add_edge("research", END)
+    researcher_runnable = researcher_graph.compile()
+
+    researcher_subagent = {
+        "name": "prospect-researcher",
+        "description": "Crawls the prospect's live website, saves 01_prospect_intel.md, and returns a short grounded summary.",
+        "runnable": researcher_runnable,
+    }
+
+    orchestrator_prompt = (
+        "You are DealDesk, a strict B2B Scoping & Margin Protection Deep Agent.\n"
+        "Catalog and guardrail rules are already provided in the user message (use `get_service_catalog_and_rules` only if you need a refresh).\n"
+        "Execute in 3 clean steps:\n"
+        "1. Delegate live research via `task(subagent_type='prospect-researcher', description='Crawl <prospect_url> and save 01_prospect_intel.md')`.\n"
+        "2. Map client asks ONLY to exact `id`s from `catalog`. STRICT EXCLUSION CHECK: check each service's `excl` list! "
+        "If the client asks for integration with an undocumented/on-prem legacy desktop app with no REST API, DO NOT include `svc-custom-api-bridge`—put that ask ONLY in `custom_unpriced_gaps`. "
+        "Detect compliance flags (HIPAA, TCPA, SOC2) and missing info, then call `score_and_price_deal`.\n"
+        "3. Look at `requires_approval` from `score_and_price_deal`:\n"
+        "   - False -> call `auto_finalize_deal` with a concise (<220 words) client proposal & follow-up email.\n"
+        "   - True -> call `request_human_approval` with recommended MVP service IDs, targeted clarification questions, and concise (<220 words each) draft proposal/email.\n"
+        "ZERO HALLUCINATION & CONSISTENCY: Dollar figures, hours, and service modules in `draft_proposal_markdown` MUST match `score_and_price_deal` exactly."
+    )
+
+    agent = create_deep_agent(
+        model=_make_llm(settings.GROQ_ORCHESTRATOR_MODEL, temperature=0.1, max_tokens=2400),
+        tools=[
+            update_deal_plan,
+            get_service_catalog_and_rules,
+            score_and_price_deal,
+            save_deliverable_artifact,
+            export_deal_deliverables,
+            auto_finalize_deal,
+            request_human_approval,
+        ],
+        system_prompt=orchestrator_prompt,
+        subagents=[researcher_subagent],
+        interrupt_on={"request_human_approval": True},
+        checkpointer=_CHECKPOINTER,
+    )
+    return agent, run_ctx
+
+
+def _extract_interrupt_payload(agent, config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    try:
+        state = agent.get_state(config)
+        if not state or not state.tasks:
+            return None
+        for t in state.tasks:
+            if getattr(t, "interrupts", None):
+                intr = t.interrupts[0]
+                return intr.value if hasattr(intr, "value") else dict(intr)
+    except Exception as exc:
+        logger.debug("Interrupt check error: %s", exc)
+    return None
+
+
+def _sync_state_files(deal_id: str, state_values: Dict[str, Any]) -> None:
+    files = state_values.get("files") if isinstance(state_values, dict) else None
+    if isinstance(files, dict):
+        for path, file_obj in files.items():
+            clean = str(path).lstrip("/")
+            content = file_obj.get("content", "") if isinstance(file_obj, dict) else str(file_obj)
+            if isinstance(content, list):
+                content = "\n".join(str(x) for x in content)
+            if clean and content:
+                repo.upsert_workspace_file(deal_id, clean, content)
+
+
+def _log_trace(deal_id: str, label: str, detail: str, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    return repo.append_event(deal_id, "trace", label, detail, metadata or {})
+
+
+async def _stream_agent_execution(
+    deal_id: str, agent, input_payload: Any, config: Dict[str, Any]
+) -> AsyncGenerator[Dict[str, str], None]:
+    """Streams LangGraph updates as clean SSE events and persists traces + artifacts."""
+    try:
+        async for chunk in agent.astream(input_payload, config=config, stream_mode="updates"):
+            if not isinstance(chunk, dict):
+                continue
+            for node_name, node_data in chunk.items():
+                if node_name == "__interrupt__":
+                    yield _format_sse("interrupt", {"deal_id": deal_id, "detail": "Paused for human approval"})
+                    continue
+                if not isinstance(node_data, dict):
+                    continue
+
+                if "files" in node_data:
+                    _sync_state_files(deal_id, node_data)
+                    yield _format_sse("files", {"files": repo.get_workspace_files(deal_id)})
+
+                msgs = node_data.get("messages") or []
+                for m in msgs:
+                    m_type = getattr(m, "type", "")
+                    tool_calls = getattr(m, "tool_calls", None)
+                    if tool_calls:
+                        for tc in tool_calls:
+                            name = tc.get("name", "tool")
+                            args = tc.get("args", {})
+                            summary = f"Calling `{name}`"
+                            if name == "task":
+                                summary = f"Delegating to subagent `{args.get('subagent_type', 'worker')}`"
+                            ev = _log_trace(deal_id, "tool_call", summary, {"tool": name, "args": args})
+                            yield _format_sse("trace", ev)
+                    elif m_type == "tool":
+                        tname = getattr(m, "name", "tool")
+                        content = str(getattr(m, "content", ""))
+                        ev = _log_trace(
+                            deal_id,
+                            "tool_result",
+                            f"Completed `{tname}`",
+                            {"tool": tname, "preview": content[:260]},
+                        )
+                        yield _format_sse("trace", ev)
+                        if tname == "update_deal_plan":
+                            fresh = repo.get_deal(deal_id) or {}
+                            yield _format_sse("plan", {"todos": fresh.get("plan_steps", []), "event": ev})
+                        elif tname == "task":
+                            fresh_steps = list((repo.get_deal(deal_id) or {}).get("plan_steps") or [])
+                            if len(fresh_steps) >= 2:
+                                fresh_steps[0]["status"] = "completed"
+                                fresh_steps[1]["status"] = "in_progress"
+                                repo.update_deal(deal_id, {"plan_steps": fresh_steps})
+                                yield _format_sse("plan", {"todos": fresh_steps})
+                            yield _format_sse("deal_update", {"deal": repo.get_deal(deal_id), "files": repo.get_workspace_files(deal_id)})
+                        elif tname in ("score_and_price_deal", "crawl_prospect_website", "save_deliverable_artifact", "auto_finalize_deal"):
+                            fresh = repo.get_deal(deal_id) or {}
+                            yield _format_sse("plan", {"todos": fresh.get("plan_steps", [])})
+                            yield _format_sse("deal_update", {"deal": fresh, "files": repo.get_workspace_files(deal_id)})
+                    elif m_type == "ai" and getattr(m, "content", ""):
+                        txt = str(m.content)
+                        ev = _log_trace(deal_id, "agent_note", txt[:1500])
+                        yield _format_sse("trace", ev)
+    except Exception as exc:
+        logger.exception("Agent stream failed for deal %s", deal_id)
+        repo.update_deal(deal_id, {"status": "new"})
+        err_ev = repo.append_event(deal_id, "system", "error", f"Agent execution error: {str(exc)}")
+        yield _format_sse("error", {"message": str(exc), "event": err_ev})
+        return
+
+    intr = _extract_interrupt_payload(agent, config)
+    current_deal = repo.get_deal(deal_id) or {}
+    if intr:
+        action_reqs = intr.get("action_requests") or []
+        for req in action_reqs:
+            if req.get("name") == "request_human_approval":
+                args = req.get("args") or {}
+                if args.get("draft_proposal_markdown"):
+                    repo.upsert_workspace_file(deal_id, "05_client_proposal.md", args["draft_proposal_markdown"])
+                if args.get("draft_followup_email"):
+                    repo.upsert_workspace_file(deal_id, "06_followup_email.md", args["draft_followup_email"])
+                scope_now = current_deal.get("scope_analysis") or {}
+                scope_now["reviewer_summary"] = args.get("summary_for_reviewer", "")
+                scope_now["recommended_action"] = args.get("recommended_action", "")
+                scope_now["proposed_trimmed_service_ids"] = args.get("proposed_trimmed_service_ids", [])
+                scope_now["clarification_questions"] = args.get("clarification_questions", [])
+                repo.update_deal(deal_id, {"scope_analysis": scope_now})
+
+        updated = repo.update_deal(deal_id, {"status": "awaiting_approval"})
+        all_files = repo.get_workspace_files(deal_id)
+        exports = export_all_for_deal(updated, all_files)
+        yield _format_sse("plan", {"todos": updated.get("plan_steps", [])})
+
+        econ = updated.get("calculated_economics") or {}
+        reasons = updated.get("approval_reasons") or []
+        summary_md = (
+            f"### Analysis Complete — Approval Needed\n\n"
+            f"- **Quoted Price:** ${econ.get('final_price', 0):,.2f} ({econ.get('total_hours', 0)}h · {econ.get('min_required_weeks', 1)}w min)\n"
+            f"- **Gross Margin:** {econ.get('gross_margin_pct', 0):.1f}%\n"
+            f"- **Guardrails Triggered:** {len(reasons)}\n\n"
+            + "\n".join(f"- **[{r['code']}]** {r['message']}" for r in reasons)
+        )
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", summary_md, {"exports": exports})
+        yield _format_sse("chat", chat_ev)
+
+        ev = repo.append_event(
+            deal_id,
+            "approval",
+            "guardrail",
+            "Execution paused by DealDesk guardrails — awaiting human approval.",
+            {"reasons": reasons, "interrupt": intr},
+        )
+        yield _format_sse(
+            "paused",
+            {
+                "deal": updated,
+                "files": all_files,
+                "exports": exports,
+                "event": ev,
+            },
+        )
+        return
+
+    final_deal = repo.get_deal(deal_id) or {}
+    if final_deal.get("status") == "running":
+        if final_deal.get("approval_reasons") and final_deal.get("autonomy_mode") == "ask_for_approval":
+            final_deal = repo.update_deal(deal_id, {"status": "awaiting_approval"})
+        else:
+            final_deal = repo.update_deal(deal_id, {"status": "ready"})
+
+    all_files = repo.get_workspace_files(deal_id)
+    exports = export_all_for_deal(final_deal, all_files) if final_deal.get("calculated_economics") else {}
+    econ = final_deal.get("calculated_economics") or {}
+    if econ.get("line_items"):
+        items_md = "\n".join(
+            f"- **{it['name']}** (`{it['service_id']}`): {it['hours']}h @ ${it['hourly_bill_rate']}/h = **${it['subtotal_price']:,.2f}**"
+            for it in econ["line_items"]
+        )
+        summary_md = (
+            f"### Scoped Deal Ready — {final_deal.get('prospect_name', '')}\n\n"
+            f"- **Quoted Total:** **${econ.get('final_price', 0):,.2f}** ({econ.get('total_hours', 0)}h · {econ.get('min_required_weeks', 1)}w min)\n"
+            f"- **Gross Margin:** **{econ.get('gross_margin_pct', 0):.1f}%** (Profit: ${econ.get('gross_profit', 0):,.2f})\n\n"
+            f"#### Included Modules\n{items_md}\n\n"
+            f"Your **PDF Proposal**, **DOCX Word Document**, and **CSV Pricing Breakdown** are ready to download below."
+        )
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", summary_md, {"exports": exports})
+        yield _format_sse("chat", chat_ev)
+
+    yield _format_sse(
+        "done",
+        {
+            "deal": final_deal,
+            "files": all_files,
+            "exports": exports,
+            "events": repo.get_events(deal_id),
+        },
+    )
+
+
+def parse_deal_from_chat(message: str, autonomy_mode: str = "ask_for_approval") -> Dict[str, Any]:
+    """Extracts prospect URL, company name, budget, timeline, and discount cleanly from natural chat input."""
+    url_match = re.search(r"(https?://[^\s,]+|(?:[a-zA-Z0-9-]+\.)+(?:com|io|ai|biz|org|net|co|app|dev)(?:/[^\s,]*)?)", message, re.I)
+    raw_url = url_match.group(1) if url_match else ""
+    if raw_url and not raw_url.startswith(("http://", "https://")):
+        raw_url = f"https://{raw_url}"
+
+    host = urlparse(raw_url).netloc.replace("www.", "") if raw_url else ""
+    prospect_name = host.split(".")[0].capitalize() if host else "Prospect Lead"
+
+    # Budget ($12,000 | $12k | budget 12000)
+    budget = None
+    b_match = re.search(r"(?:\$\s*([\d,]+(?:\.\d+)?)\s*(k)?|(?:budget|cap)\s*(?:of|is|:)?\s*\$?\s*([\d,]+(?:\.\d+)?)\s*(k)?)", message, re.I)
+    if b_match:
+        num_str = b_match.group(1) or b_match.group(3)
+        k_flag = b_match.group(2) or b_match.group(4)
+        val = float(num_str.replace(",", ""))
+        if k_flag:
+            val *= 1000.0
+        budget = val
+
+    # Timeline (e.g. 4 weeks, 2w)
+    weeks = None
+    w_match = re.search(r"(\d+)\s*(?:weeks?|wks?|w\b)", message, re.I)
+    if w_match:
+        weeks = max(1, int(w_match.group(1)))
+
+    # Discount (e.g. 20% discount)
+    discount = 0.0
+    d_match = re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:discount|off)", message, re.I)
+    if d_match:
+        discount = min(100.0, float(d_match.group(1)))
+
+    return {
+        "title": f"{prospect_name} — Deal Scope",
+        "prospect_name": prospect_name,
+        "prospect_url": raw_url or "https://example.com",
+        "discovery_notes": message.strip(),
+        "target_budget": budget,
+        "target_weeks": weeks,
+        "requested_discount_pct": discount,
+        "autonomy_mode": autonomy_mode,
+        "has_url": bool(raw_url),
+    }
+
+
+async def stream_run_deal(deal_id: str) -> AsyncGenerator[Dict[str, str], None]:
+    deal = repo.get_deal(deal_id)
+    if not deal:
+        yield _format_sse("error", {"message": "Deal not found"})
+        return
+
+    thread_id = f"deal-{deal_id}-{uuid.uuid4().hex[:8]}"
+    initial_plan = [
+        {"content": "Crawl & verify prospect website", "status": "in_progress"},
+        {"content": "Map scope & audit policy risks", "status": "pending"},
+        {"content": "Calculate deterministic pricing & guardrails", "status": "pending"},
+        {"content": "Finalize deliverables or pause for approval", "status": "pending"},
+    ]
+    repo.clear_trace_events(deal_id)
+    repo.append_event(deal_id, "chat", "user", deal["discovery_notes"])
+    repo.update_deal(
+        deal_id,
+        {
+            "status": "running",
+            "thread_id": thread_id,
+            "approval_reasons": [],
+            "plan_steps": initial_plan,
+        },
+    )
+    yield _format_sse("started", {"deal_id": deal_id, "thread_id": thread_id})
+    yield _format_sse("plan", {"todos": initial_plan})
+
+    compact_catalog = [
+        {
+            "id": s["id"],
+            "name": s["name"],
+            "hrs": s["base_hours"],
+            "rate": s["hourly_bill_rate"],
+            "min_w": s["min_weeks"],
+            "comp": s["requires_compliance"],
+            "excl": s["exclusions"],
+        }
+        for s in repo.list_catalog(active_only=True)
+    ]
+    rules = repo.get_rules()
+
+    agent, _ = _build_deal_agent(deal_id)
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 20}
+    prompt = (
+        f"Analyze and scope this deal:\n"
+        f"- Prospect Name: {deal['prospect_name']}\n"
+        f"- Prospect Website URL: {deal['prospect_url']}\n"
+        f"- Target Budget: {deal['target_budget']}\n"
+        f"- Target Timeline (weeks): {deal['target_weeks']}\n"
+        f"- Requested Discount (%): {deal['requested_discount_pct']}\n"
+        f"- Autonomy Mode: {deal['autonomy_mode']}\n"
+        f"- Discovery Notes:\n{deal['discovery_notes']}\n\n"
+        f"Guardrail Rules: {json.dumps(rules, separators=(',', ':'))}\n"
+        f"Service Catalog: {json.dumps(compact_catalog, separators=(',', ':'))}"
+    )
+    async for event in _stream_agent_execution(deal_id, agent, {"messages": [{"role": "user", "content": prompt}]}, config):
+        yield event
+
+
+async def stream_resolve_approval(deal_id: str, action: str, note: str = "") -> AsyncGenerator[Dict[str, str], None]:
+    deal = repo.get_deal(deal_id)
+    if not deal:
+        yield _format_sse("error", {"message": "Deal not found"})
+        return
+
+    agent, _ = _build_deal_agent(deal_id)
+    thread_id = deal.get("thread_id") or f"deal-{deal_id}"
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 20}
+
+    repo.append_event(deal_id, "approval", "human", f"Human selected `{action}`" + (f": {note}" if note else ""))
+    repo.update_deal(deal_id, {"status": "running"})
+
+    intr = _extract_interrupt_payload(agent, config)
+    if action == "approve_override":
+        if intr:
+            resume_payload = Command(resume={"decisions": [{"type": "approve"}]})
+            async for ev in _stream_agent_execution(deal_id, agent, resume_payload, config):
+                yield ev
+            return
+        updated = repo.update_deal(deal_id, {"status": "approved"})
+        yield _format_sse("done", {"deal": updated, "files": repo.get_workspace_files(deal_id), "events": repo.get_events(deal_id)})
+        return
+
+    if action == "trim_to_budget":
+        current_ids = (deal.get("scope_analysis") or {}).get("selected_service_ids", [])
+        compliance_req = (deal.get("scope_analysis") or {}).get("compliance_flags", [])
+        reasons_txt = "; ".join(r.get("message", "") for r in (deal.get("approval_reasons") or []))
+        compact_cat = json.dumps(
+            [{"id": s["id"], "name": s["name"], "hrs": s["base_hours"], "rate": s["hourly_bill_rate"], "min_w": s["min_weeks"]} for s in repo.list_catalog(active_only=True)],
+            separators=(",", ":"),
+        )
+        context_block = (
+            f"DEAL CONTEXT: prospect={deal['prospect_name']}, target_budget={deal['target_budget']}, "
+            f"target_weeks={deal['target_weeks']}, discount_pct={deal['requested_discount_pct']}, "
+            f"currently_selected_ids={current_ids}, required_compliance={compliance_req}, triggered_reasons=[{reasons_txt}].\n"
+            f"Service Catalog: {compact_cat}\n"
+        )
+        msg = (
+            f"{context_block}\n"
+            "Human reviewer selected TRIM SCOPE TO FIT GUARDRAILS (MVP Phase 1). "
+            f"{('Reviewer note: ' + note) if note else ''} "
+            "Do NOT ask the user for budget or timeline—you already have them above! "
+            "RULES FOR TRIMMING:\n"
+            "1. Keep ONLY services the client actually requested (NEVER invent or swap in unrelated modules like `svc-knowledge-rag` just to look cheap).\n"
+            "2. NEVER drop mandatory compliance (`svc-hipaa-hardening` MUST stay if HIPAA is required).\n"
+            "3. Call `score_and_price_deal` with the trimmed Phase 1 subset (plus deferred items in `custom_unpriced_gaps`). "
+            "If even the minimum viable compliant scope exceeds target_budget or target_weeks, call `request_human_approval` explaining the exact minimum feasible Phase 1 price/weeks instead of rubber-stamping a non-compliant scope."
+        )
+        if intr:
+            resume_payload = Command(resume={"decisions": [{"type": "reject", "message": msg}]})
+            async for ev in _stream_agent_execution(deal_id, agent, resume_payload, config):
+                yield ev
+            return
+        async for ev in _stream_agent_execution(deal_id, agent, {"messages": [{"role": "user", "content": msg}]}, config):
+            yield ev
+        return
+
+    if action == "request_clarification":
+        missing = (deal.get("scope_analysis") or {}).get("missing_client_info", [])
+        questions = (deal.get("scope_analysis") or {}).get("clarification_questions", [])
+        msg = (
+            f"DEAL CONTEXT: prospect={deal['prospect_name']}, missing_info={missing}, questions={questions}.\n"
+            "Human reviewer selected REQUEST CLARIFICATION BEFORE QUOTING. "
+            f"{('Reviewer note: ' + note) if note else ''} "
+            "Do NOT promise a fixed price yet. Call `save_deliverable_artifact` to update `06_followup_email.md` with a concise, "
+            "polite email asking ONLY the unresolved technical, integration, or budget questions, and briefly confirm."
+        )
+        if intr:
+            resume_payload = Command(resume={"decisions": [{"type": "reject", "message": msg}]})
+            async for ev in _stream_agent_execution(deal_id, agent, resume_payload, config):
+                yield ev
+        else:
+            async for ev in _stream_agent_execution(deal_id, agent, {"messages": [{"role": "user", "content": msg}]}, config):
+                yield ev
+        updated = repo.update_deal(deal_id, {"status": "needs_clarification"})
+        yield _format_sse("done", {"deal": updated, "files": repo.get_workspace_files(deal_id), "events": repo.get_events(deal_id)})
+        return
+
+    if action == "reject_deal":
+        updated = repo.update_deal(deal_id, {"status": "rejected"})
+        yield _format_sse("done", {"deal": updated, "files": repo.get_workspace_files(deal_id), "events": repo.get_events(deal_id)})
+
+
+async def stream_deal_chat(deal_id: str, user_message: str) -> AsyncGenerator[Dict[str, str], None]:
+    deal = repo.get_deal(deal_id)
+    if not deal:
+        yield _format_sse("error", {"message": "Deal not found"})
+        return
+
+    repo.append_event(deal_id, "chat", "user", user_message)
+    agent, _ = _build_deal_agent(deal_id)
+    thread_id = deal.get("thread_id") or f"deal-{deal_id}"
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 18}
+
+    files_summary = ", ".join(f["file_path"] for f in repo.get_workspace_files(deal_id))
+    econ = deal.get("calculated_economics") or {}
+    scope = deal.get("scope_analysis") or {}
+    compact_cat = [
+        {"id": s["id"], "name": s["name"], "hrs": s["base_hours"], "rate": s["hourly_bill_rate"], "min_w": s["min_weeks"]}
+        for s in repo.list_catalog(active_only=True)
+    ]
+    context_prefix = (
+        f"[Current Deal Context (hydrated from DB): {deal['prospect_name']} ({deal['prospect_url']}), "
+        f"status={deal['status']}, budget={deal['target_budget']}, weeks={deal['target_weeks']}, "
+        f"discount={deal['requested_discount_pct']}%, existing_files=[{files_summary}]\n"
+        f"Scoped Economics: {json.dumps(econ, separators=(',', ':'))}\n"
+        f"Scope Analysis: {json.dumps(scope, separators=(',', ':'))}\n"
+        f"Approval Reasons: {json.dumps(deal.get('approval_reasons') or [], separators=(',', ':'))}\n"
+        f"Service Catalog: {json.dumps(compact_cat, separators=(',', ':'))}]\n"
+        "Answer directly from the persisted economics/scope above if this is an informational question. "
+        "If the user asks to add/remove scope, change timeline, or adjust discount, you MUST re-run `score_and_price_deal` "
+        "and update the relevant deliverable artifacts.\n\n"
+    )
+
+    state = agent.get_state(config)
+    has_history = bool(state and state.values and state.values.get("messages"))
+    msg_content = user_message if has_history else (context_prefix + user_message)
+
+    intr = _extract_interrupt_payload(agent, config)
+    payload: Any = (
+        Command(resume={"decisions": [{"type": "reject", "message": f"User chat instruction: {user_message}"}]})
+        if intr
+        else {"messages": [{"role": "user", "content": msg_content}]}
+    )
+
+    last_ai_text = ""
+    async for chunk in agent.astream(payload, config=config, stream_mode="updates"):
+        if not isinstance(chunk, dict):
+            continue
+        for node_name, node_data in chunk.items():
+            if node_name == "__interrupt__":
+                yield _format_sse("interrupt", {"deal_id": deal_id})
+                continue
+            if not isinstance(node_data, dict):
+                continue
+            if "files" in node_data:
+                _sync_state_files(deal_id, node_data)
+                yield _format_sse("files", {"files": repo.get_workspace_files(deal_id)})
+            for m in node_data.get("messages") or []:
+                m_type = getattr(m, "type", "")
+                if getattr(m, "tool_calls", None):
+                    for tc in m.tool_calls:
+                        ev = _log_trace(deal_id, "tool_call", f"Calling `{tc.get('name')}`", {"tool": tc.get("name"), "args": tc.get("args")})
+                        yield _format_sse("trace", ev)
+                elif m_type == "tool":
+                    tname = getattr(m, "name", "tool")
+                    ev = _log_trace(deal_id, "tool_result", f"Completed `{tname}`", {"tool": tname})
+                    yield _format_sse("trace", ev)
+                    yield _format_sse("deal_update", {"deal": repo.get_deal(deal_id), "files": repo.get_workspace_files(deal_id)})
+                elif m_type == "ai" and getattr(m, "content", ""):
+                    last_ai_text = str(m.content)
+
+    if last_ai_text:
+        latest_deal = repo.get_deal(deal_id) or deal
+        latest_files = repo.get_workspace_files(deal_id)
+        exports = export_all_for_deal(latest_deal, latest_files) if latest_deal.get("calculated_economics") else {}
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", last_ai_text, {"exports": exports})
+        yield _format_sse("chat", chat_ev)
+
+    intr_after = _extract_interrupt_payload(agent, config)
+    if intr_after:
+        updated = repo.update_deal(deal_id, {"status": "awaiting_approval"})
+        all_files = repo.get_workspace_files(deal_id)
+        exports = export_all_for_deal(updated, all_files)
+        yield _format_sse("plan", {"todos": updated.get("plan_steps", [])})
+        yield _format_sse("paused", {"deal": updated, "files": all_files, "exports": exports})
+    else:
+        final = repo.get_deal(deal_id) or deal
+        all_files = repo.get_workspace_files(deal_id)
+        exports = export_all_for_deal(final, all_files) if final.get("calculated_economics") else {}
+        yield _format_sse("done", {"deal": final, "files": all_files, "exports": exports, "events": repo.get_events(deal_id)})

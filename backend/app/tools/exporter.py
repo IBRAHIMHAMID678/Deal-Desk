@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+import csv
+import io
+import re
+from pathlib import Path
+from typing import Any, Dict, List
+
+from docx import Document
+from docx.shared import Pt, RGBColor
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import LETTER
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from app.config import BASE_DIR
+
+EXPORT_ROOT = BASE_DIR / "exports"
+
+
+def _safe_slug(name: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (name or "deal").strip()).strip("_")
+    return cleaned[:48] or "deal"
+
+
+def _deal_export_dir(deal_id: str) -> Path:
+    d = EXPORT_ROOT / deal_id
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def generate_csv_bytes(deal: Dict[str, Any]) -> bytes:
+    econ = deal.get("calculated_economics") or {}
+    scope = deal.get("scope_analysis") or {}
+    items: List[Dict[str, Any]] = econ.get("line_items") or []
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["DealDesk Pricing & Scope Breakdown", deal.get("prospect_name", ""), deal.get("prospect_url", "")])
+    writer.writerow([])
+    writer.writerow(
+        [
+            "Service ID",
+            "Module Name",
+            "Category",
+            "Hours",
+            "Hourly Cost ($)",
+            "Bill Rate ($)",
+            "Internal Cost ($)",
+            "Subtotal Price ($)",
+            "Min Weeks",
+        ]
+    )
+    for item in items:
+        writer.writerow(
+            [
+                item.get("service_id", ""),
+                item.get("name", ""),
+                item.get("category", ""),
+                item.get("hours", 0),
+                item.get("hourly_cost", 0),
+                item.get("hourly_bill_rate", 0),
+                item.get("internal_cost", 0),
+                item.get("subtotal_price", 0),
+                item.get("min_weeks", 1),
+            ]
+        )
+    writer.writerow([])
+    writer.writerow(["Summary Metric", "Value"])
+    writer.writerow(["Total Hours", econ.get("total_hours", 0)])
+    writer.writerow(["Total Internal Cost ($)", econ.get("total_internal_cost", 0)])
+    writer.writerow(["Subtotal Price ($)", econ.get("subtotal_price", 0)])
+    writer.writerow(["Rush Fee (%)", econ.get("rush_fee_pct", 0)])
+    writer.writerow(["Rush Fee ($)", econ.get("rush_fee_amount", 0)])
+    writer.writerow(["Discount (%)", econ.get("discount_pct", 0)])
+    writer.writerow(["Discount ($)", econ.get("discount_amount", 0)])
+    writer.writerow(["Final Quoted Price ($)", econ.get("final_price", 0)])
+    writer.writerow(["Gross Profit ($)", econ.get("gross_profit", 0)])
+    writer.writerow(["Gross Margin (%)", econ.get("gross_margin_pct", 0)])
+    writer.writerow(["Min Delivery (Weeks)", econ.get("min_required_weeks", "")])
+    writer.writerow(["Status", deal.get("status", "")])
+
+    gaps = scope.get("custom_unpriced_gaps") or []
+    if gaps:
+        writer.writerow([])
+        writer.writerow(["Custom / Unpriced Gaps (Excluded from Fixed Quote)"])
+        for g in gaps:
+            writer.writerow([g])
+
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def generate_docx_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> bytes:
+    file_map = {f["file_path"]: f["content"] for f in files}
+    econ = deal.get("calculated_economics") or {}
+    scope = deal.get("scope_analysis") or {}
+    items: List[Dict[str, Any]] = econ.get("line_items") or []
+
+    doc = Document()
+    title = doc.add_heading(f"{deal.get('prospect_name', 'Client')} — Scoped Proposal", level=0)
+    for run in title.runs:
+        run.font.color.rgb = RGBColor(0x0B, 0x3A, 0x4A)
+
+    meta = doc.add_paragraph()
+    meta.add_run("Website: ").bold = True
+    meta.add_run(f"{deal.get('prospect_url', '')}\n")
+    meta.add_run("Status: ").bold = True
+    meta.add_run(f"{deal.get('status', '')}   |   ")
+    meta.add_run("Quoted Total: ").bold = True
+    meta.add_run(f"${econ.get('final_price', 0):,.2f}   |   ")
+    meta.add_run("Gross Margin: ").bold = True
+    meta.add_run(f"{econ.get('gross_margin_pct', 0):.1f}%")
+
+    if file_map.get("01_prospect_intel.md"):
+        doc.add_heading("1. Prospect Intelligence (Grounded)", level=1)
+        for line in file_map["01_prospect_intel.md"].splitlines():
+            clean = line.strip()
+            if clean and not clean.startswith("#"):
+                p = doc.add_paragraph(clean.lstrip("-* ").strip())
+                p.paragraph_format.space_after = Pt(3)
+
+    if items:
+        doc.add_heading("2. Scoped Services & Pricing", level=1)
+        tbl = doc.add_table(rows=1, cols=4)
+        tbl.style = "Light Grid Accent 1"
+        hdr = tbl.rows[0].cells
+        hdr[0].text = "Module"
+        hdr[1].text = "Hours"
+        hdr[2].text = "Rate"
+        hdr[3].text = "Subtotal"
+        for it in items:
+            row = tbl.add_row().cells
+            row[0].text = f"{it.get('name', '')} ({it.get('service_id', '')})"
+            row[1].text = f"{it.get('hours', 0)}h"
+            row[2].text = f"${it.get('hourly_bill_rate', 0)}/h"
+            row[3].text = f"${it.get('subtotal_price', 0):,.2f}"
+
+        summary_p = doc.add_paragraph()
+        summary_p.paragraph_format.space_before = Pt(6)
+        summary_p.add_run(
+            f"Total Effort: {econ.get('total_hours', 0)}h | "
+            f"Min Delivery: {econ.get('min_required_weeks', 1)} weeks | "
+            f"Rush Fee: ${econ.get('rush_fee_amount', 0):,.2f} | "
+            f"Discount: -${econ.get('discount_amount', 0):,.2f} | "
+            f"Final Quoted Price: ${econ.get('final_price', 0):,.2f}"
+        ).bold = True
+
+    gaps = scope.get("custom_unpriced_gaps") or []
+    if gaps:
+        doc.add_heading("3. Custom / Unpriced Gaps (Out of Fixed Scope)", level=1)
+        for g in gaps:
+            doc.add_paragraph(g, style="List Bullet")
+
+    if file_map.get("05_client_proposal.md"):
+        doc.add_heading("4. Executive Proposal", level=1)
+        for line in file_map["05_client_proposal.md"].splitlines():
+            clean = line.strip()
+            if clean and not clean.startswith("#"):
+                doc.add_paragraph(clean.lstrip("-* ").strip())
+
+    if file_map.get("06_followup_email.md"):
+        doc.add_heading("5. Client Follow-up Email", level=1)
+        for line in file_map["06_followup_email.md"].splitlines():
+            clean = line.strip()
+            if clean and not clean.startswith("#"):
+                doc.add_paragraph(clean)
+
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()
+
+
+def generate_pdf_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> bytes:
+    file_map = {f["file_path"]: f["content"] for f in files}
+    econ = deal.get("calculated_economics") or {}
+    scope = deal.get("scope_analysis") or {}
+    items: List[Dict[str, Any]] = econ.get("line_items") or []
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=LETTER,
+        leftMargin=42,
+        rightMargin=42,
+        topMargin=42,
+        bottomMargin=42,
+    )
+    styles = getSampleStyleSheet()
+    navy = colors.HexColor("#0b3a4a")
+    cyan = colors.HexColor("#1facd3")
+    soft_bg = colors.HexColor("#f3fcff")
+    ink = colors.HexColor("#12181c")
+
+    h1 = ParagraphStyle("ZTitle", parent=styles["Heading1"], fontSize=18, textColor=navy, spaceAfter=6)
+    h2 = ParagraphStyle("ZH2", parent=styles["Heading2"], fontSize=12, textColor=navy, spaceBefore=12, spaceAfter=4)
+    body = ParagraphStyle("ZBody", parent=styles["Normal"], fontSize=9.5, leading=13, textColor=ink, spaceAfter=4)
+
+    story: List[Any] = []
+    story.append(Paragraph(f"DealDesk Scoped Proposal — {deal.get('prospect_name', 'Prospect')}", h1))
+    story.append(
+        Paragraph(
+            f"<b>Website:</b> {deal.get('prospect_url', '')} &nbsp;|&nbsp; "
+            f"<b>Status:</b> {deal.get('status', '')} &nbsp;|&nbsp; "
+            f"<b>Quoted Total:</b> ${econ.get('final_price', 0):,.2f} &nbsp;|&nbsp; "
+            f"<b>Margin:</b> {econ.get('gross_margin_pct', 0):.1f}%",
+            body,
+        )
+    )
+    story.append(Spacer(1, 8))
+
+    if items:
+        story.append(Paragraph("Scoped Modules & Pricing Breakdown", h2))
+        table_data = [["Module", "Hours", "Bill Rate", "Subtotal"]]
+        for it in items:
+            table_data.append(
+                [
+                    f"{it.get('name', '')}\n({it.get('service_id', '')})",
+                    f"{it.get('hours', 0)}h",
+                    f"${it.get('hourly_bill_rate', 0)}/h",
+                    f"${it.get('subtotal_price', 0):,.2f}",
+                ]
+            )
+        if econ.get("rush_fee_amount", 0) > 0:
+            table_data.append(["Rush Timeline Fee", "", f"+{econ.get('rush_fee_pct', 0)}%", f"${econ['rush_fee_amount']:,.2f}"])
+        if econ.get("discount_amount", 0) > 0:
+            table_data.append(["Discount", "", f"-{econ.get('discount_pct', 0)}%", f"-${econ['discount_amount']:,.2f}"])
+        table_data.append(["Final Quoted Total", f"{econ.get('total_hours', 0)}h", f"{econ.get('min_required_weeks', 1)}w min", f"${econ.get('final_price', 0):,.2f}"])
+
+        t = Table(table_data, colWidths=[270, 60, 85, 105])
+        t.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), navy),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                    ("BACKGROUND", (0, -1), (-1, -1), soft_bg),
+                    ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dfe2")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                    ("LINEABOVE", (0, 0), (-1, 0), 1.5, cyan),
+                ]
+            )
+        )
+        story.append(t)
+
+    gaps = scope.get("custom_unpriced_gaps") or []
+    if gaps:
+        story.append(Paragraph("Custom / Unpriced Scope Gaps (Excluded)", h2))
+        for g in gaps:
+            story.append(Paragraph(f"• {g}", body))
+
+    if file_map.get("01_prospect_intel.md"):
+        story.append(Paragraph("Grounded Website Intelligence", h2))
+        for line in file_map["01_prospect_intel.md"].splitlines()[:18]:
+            clean = line.strip().lstrip("# ").replace("**", "")
+            if clean:
+                story.append(Paragraph(clean, body))
+
+    if file_map.get("05_client_proposal.md"):
+        story.append(Paragraph("Proposal Summary", h2))
+        for line in file_map["05_client_proposal.md"].splitlines()[:28]:
+            clean = line.strip().lstrip("# ").replace("**", "")
+            if clean:
+                story.append(Paragraph(clean, body))
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+def export_all_for_deal(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> Dict[str, str]:
+    """Generates PDF, DOCX, and CSV files on disk and returns download metadata."""
+    slug = _safe_slug(deal.get("prospect_name", "deal"))
+    out_dir = _deal_export_dir(deal["id"])
+
+    pdf_path = out_dir / f"{slug}_Proposal.pdf"
+    docx_path = out_dir / f"{slug}_Proposal.docx"
+    csv_path = out_dir / f"{slug}_Pricing.csv"
+
+    pdf_path.write_bytes(generate_pdf_bytes(deal, files))
+    docx_path.write_bytes(generate_docx_bytes(deal, files))
+    csv_path.write_bytes(generate_csv_bytes(deal))
+
+    return {
+        "pdf": pdf_path.name,
+        "docx": docx_path.name,
+        "csv": csv_path.name,
+    }

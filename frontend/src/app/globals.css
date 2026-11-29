@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+/* Z360 Design Tokens — derived directly from z360.biz/platform/ */
+:root {
+  --z-blue-900: #0b3a4a;
+  --z-blue-700: #146d8a;
+  --z-blue-500: #1facd3;
+  --z-blue-300: #94d5f4;
+  --z-blue-200: #d4f6ff;
+  --z-blue-100: #e4f5fd;
+  --z-blue-50: #f3fcff;
+  --z-blue-25: #ebfaff;
+
+  --z-ink-900: #12181c;
+  --z-ink-700: #3a4348;
+  --z-ink-500: #6b767b;
+  --z-ink-300: #a6b0b4;
+  --z-ink-150: #d7dfe2;
+  --z-ink-100: #e9eef0;
+
+  --z-white: #ffffff;
+  --z-off-white: #fbfbfb;
+  --z-warm-alt: #f6f5f4;
+
+  --surface-page: var(--z-white);
+  --surface-page-tint: var(--z-off-white);
+  --surface-card: var(--z-white);
+  --surface-card-alt: var(--z-blue-50);
+  --surface-sunken: var(--z-ink-100);
+  --surface-inverse: var(--z-ink-900);
+
+  --border-subtle: var(--z-ink-100);
+  --border-default: var(--z-ink-150);
+  --border-strong: var(--z-ink-300);
+  --border-focus: var(--z-blue-500);
+
+  --accent-core: var(--z-blue-500);
+  --accent-core-strong: var(--z-blue-700);
+  --hc-radius: 20px;
+  --hc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --font-sans: var(--font-z-sans), "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-z-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.z360-canvas {
+  background:
+    radial-gradient(65% 420px at 18% 0%, rgba(212, 246, 255, 0.55) 0%, rgba(255, 255, 255, 0) 70%),
+    radial-gradient(50% 360px at 88% 0%, rgba(228, 245, 253, 0.55) 0%, rgba(255, 255, 255, 0) 70%),
+    var(--z-off-white);
+}
+
+.z360-card {
+  background: var(--surface-card);
+  border: 1px solid var(--z-blue-100);
+  border-radius: 18px;
+  box-shadow: 0 20px 44px -32px rgba(31, 172, 211, 0.42);
+  transition: border-color 220ms var(--hc-ease), box-shadow 220ms var(--hc-ease);
+}
+
+.z360-window {
+  background: linear-gradient(180deg, rgba(243, 252, 255, 0.9) 0%, #ffffff 38%);
+  border: 1px solid var(--z-blue-200);
+  border-radius: var(--hc-radius);
+  box-shadow: 0 24px 54px -30px rgba(20, 109, 138, 0.32);
+}
+
+.z360-soft-panel {
+  background: linear-gradient(180deg, #ffffff 0%, var(--z-blue-50) 100%);
+  border: 1px solid var(--z-blue-200);
+  border-radius: 14px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes zFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.z-enter {
+  animation: zFadeSlide 280ms var(--hc-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .z-enter,
+  .z360-card {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Clean custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--z-ink-150);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--z-ink-300);
+}
