@@ -1,38 +1,85 @@
-# DealDesk — LangGraph Deep Agent Harness
+# DealDesk — Deep Agent Harness
 
-An autonomous B2B Deal Scoping & Margin Protection Deep Agent built with **Next.js (Tailwind)**, **FastAPI**, **LangGraph (`deepagents`)**, **Groq**, and **Supabase**.
+> Autonomous B2B Deal Scoping, Live Web Research & Margin Protection Deep Agent.
 
-## What It Does
-Drop a prospect's live website URL and messy discovery notes into a single chatbox:
-1. **Live Prospect Research (`CompiledSubAgent`):** Crawls up to 4 high-signal pages using Chrome TLS impersonation (`curl_cffi`) with a `r.jina.ai` fallback and explicit blocked-site reporting (zero hallucinated facts).
-2. **Closed Catalog Mapping:** Maps requests strictly against editable service modules in Supabase (`service_catalog`). Excluded or unsupported requests (e.g., undocumented legacy desktop apps) are isolated into `custom_unpriced_gaps`.
-3. **Deterministic Economics & Guardrails:** Python calculates effort hours, internal costs, 25% rush fees, discounts, and gross margin %. Policy violations (`MARGIN_BELOW_FLOOR`, `DISCOUNT_EXCEEDS_AUTO`, `OVER_CLIENT_BUDGET`, `TIMELINE_INFEASIBLE`, `CUSTOM_UNPRICED_SCOPE`, `COMPLIANCE_REVIEW_REQUIRED`) trigger a real LangGraph `HumanInTheLoopMiddleware` pause (`Ask for Approval`).
-4. **Real Deliverables:** Generates downloadable **PDF Proposal**, **DOCX Word Document**, and **CSV Pricing Breakdown** files directly in the chat.
+[![Frontend Live](https://img.shields.io/badge/Frontend-deal--desk--ui.vercel.app-1facd3?style=flat&logo=vercel)](https://deal-desk-ui.vercel.app)
+[![Backend Live](https://img.shields.io/badge/Backend-FastAPI%20Live-0b3a4a?style=flat&logo=fastapi)](https://deal-desk-eight-rose.vercel.app/api/health)
+[![LangGraph](https://img.shields.io/badge/LangGraph-deepagents-blueviolet?style=flat)](https://github.com/langchain-ai/deepagents)
+[![Supabase](https://img.shields.io/badge/Database-Supabase%20PostgreSQL-3ecf8e?style=flat&logo=supabase)](https://supabase.com)
 
-## Architecture
-- `backend/` — FastAPI + LangGraph `deepagents` harness (`openai/gpt-oss-120b` orchestrator + `qwen/qwen3.8-27b` web research subagent), SSE streaming, PDF/DOCX/CSV exporters, and Supabase/SQLite repository.
-- `frontend/` — Next.js App Router + Tailwind CSS styled in Z360's light sky-blue design system.
-- `supabase_schema.sql` — PostgreSQL tables, RLS policies, and editable catalog/guardrail seed data.
+---
 
-## Local Setup
+## Live Deployments
 
-### 1. Supabase (Optional for Local, Required for Cloud)
-Run `supabase_schema.sql` in your Supabase SQL Editor. (Without cloud env vars, the backend automatically uses a schema-identical local SQLite fallback.)
+* **Web App (Next.js 16)**: [https://deal-desk-ui.vercel.app](https://deal-desk-ui.vercel.app)
+* **API & Interactive Docs (FastAPI)**: [https://deal-desk-eight-rose.vercel.app/docs](https://deal-desk-eight-rose.vercel.app/docs)
 
-### 2. Backend
+---
+
+## How It Works
+
+Paste any prospect's live website URL and rough discovery notes into the chat:
+
+```
+Cal.com wants an AI Voice Receptionist + CRM sync. 
+They need it in 2 weeks and requested a 22% discount.
+```
+
+1. **Live Prospect Intelligence**: The `prospect-researcher` subagent crawls the live website (using TLS fingerprint impersonation with fallback) to extract verified company context.
+2. **Catalog Scope Mapping**: Maps requested items strictly against approved service modules in Supabase. Unsupported or legacy asks (e.g. undocumented desktop EHRs) are isolated into custom unpriced gaps.
+3. **Deterministic Math & Guardrail Defense**: 
+   - Python computes hours, internal costs, rush fees, and margins deterministically (zero LLM math).
+   - If margin drops below floor (35%), discount exceeds limit (10%), or delivery timeline is infeasible, the harness halts at an approval gate (**Human-In-The-Loop**).
+   - Defends against prompt injections or fake discount requests found in client notes.
+4. **Instant Downloadable Deliverables**: Produces real **PDF Proposal**, **Word (.docx)**, and **CSV Pricing Breakdown** downloads on the fly.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    A[Single Chatbox UI] -->|SSE Stream| B[FastAPI Backend]
+    B --> C[LangGraph Orchestrator<br/>openai/gpt-oss-120b]
+    C -->|Delegate| D[Research Subagent<br/>qwen/qwen3.8-27b]
+    D -->|Real Crawl| E[Target Website]
+    C -->|Deterministic Math| F[Python Economics Tool]
+    F -->|Policy Checks| G{Guardrail Gate}
+    G -->|Pass| H[Auto Finalize Deal]
+    G -->|Violations| I[Human-In-The-Loop Pause]
+    C --> J[(Supabase PostgreSQL)]
+    H & I --> K[PDF / DOCX / CSV Exporters]
+```
+
+---
+
+## Tech Stack
+
+* **Frontend**: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, Lucide Icons.
+* **Agent Engine**: LangGraph, `deepagents`, Groq (`openai/gpt-oss-120b` + `qwen/qwen3.8-27b`).
+* **Backend**: Python 3.12, FastAPI, SSE Starlette, ReportLab, python-docx.
+* **Storage**: Supabase (PostgreSQL with PostgREST), local SQLite parity fallback.
+* **Hosting**: Vercel Serverless (Frontend + Backend).
+
+---
+
+## Quickstart (Run Locally)
+
+### 1. Backend
 ```bash
 cd backend
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env   # Add GROQ_API_KEY (and optional SUPABASE_URL / SUPABASE_KEY)
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+copy .env.example .env
+uvicorn app.main:app --port 8000 --reload
 ```
 
-### 3. Frontend
+### 2. Frontend
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:3000`.
+
+Open [http://localhost:3000](http://localhost:3000) in your browser.
