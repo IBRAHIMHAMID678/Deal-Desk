@@ -36,7 +36,7 @@ function renderInline(text: string): React.ReactNode[] {
       parts.push(
         <code
           key={key++}
-          className="rounded bg-[var(--z-blue-50)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--z-blue-900)] border border-[var(--z-blue-200)]"
+          className="rounded bg-[#1e293b] px-1.5 py-0.5 font-mono text-[11px] text-[#38bdf8] border border-[#334155]"
         >
           {token.slice(1, -1)}
         </code>
@@ -50,7 +50,7 @@ function renderInline(text: string): React.ReactNode[] {
             href={m[2]}
             target="_blank"
             rel="noreferrer"
-            className="font-medium text-[var(--z-blue-700)] underline decoration-[var(--z-blue-300)] underline-offset-2 hover:text-[var(--z-blue-900)]"
+            className="font-medium text-[#38bdf8] underline decoration-[#0284c7] underline-offset-2 hover:text-white"
           >
             {m[1]}
           </a>
@@ -65,7 +65,7 @@ function renderInline(text: string): React.ReactNode[] {
           href={token}
           target="_blank"
           rel="noreferrer"
-          className="break-all font-mono text-[11px] text-[var(--z-blue-700)] underline decoration-[var(--z-blue-300)] underline-offset-2 hover:text-[var(--z-blue-900)]"
+          className="break-all font-mono text-[11px] text-[#38bdf8] underline decoration-[#0284c7] underline-offset-2 hover:text-white"
         >
           {token}
         </a>
@@ -118,7 +118,7 @@ export function MarkdownView({ content, className }: MarkdownViewProps) {
       elements.push(
         <h3
           key={`h3-${i}`}
-          className="mt-4 mb-1.5 text-xs font-bold uppercase tracking-wider text-[var(--z-blue-900)]"
+          className="mt-4 mb-1.5 text-xs font-bold uppercase tracking-wider text-[#38bdf8]"
         >
           {renderInline(line.slice(4))}
         </h3>
@@ -131,7 +131,7 @@ export function MarkdownView({ content, className }: MarkdownViewProps) {
       elements.push(
         <h2
           key={`h2-${i}`}
-          className="mt-5 mb-2 border-b border-[var(--border-subtle)] pb-1 text-sm font-semibold text-[var(--z-ink-900)]"
+          className="mt-5 mb-2 border-b border-[#1e293b] pb-1 text-sm font-semibold text-[#f8fafc]"
         >
           {renderInline(line.slice(3))}
         </h2>
@@ -144,7 +144,7 @@ export function MarkdownView({ content, className }: MarkdownViewProps) {
       elements.push(
         <h1
           key={`h1-${i}`}
-          className="mb-3 text-base font-bold tracking-tight text-[var(--z-blue-900)]"
+          className="mb-3 text-base font-bold tracking-tight text-[#f8fafc]"
         >
           {renderInline(line.slice(2))}
         </h1>
@@ -175,23 +175,23 @@ export function MarkdownView({ content, className }: MarkdownViewProps) {
       elements.push(
         <div
           key={`tbl-${i}`}
-          className="my-3 overflow-x-auto rounded-xl border border-[var(--border-subtle)]"
+          className="my-3 overflow-x-auto rounded-xl border border-[#334155] shadow-xs"
         >
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[var(--z-blue-50)] text-[var(--z-blue-900)]">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead className="bg-[#1e293b] text-[#f8fafc] border-b border-[#334155]">
               <tr>
                 {headerCells.map((h, idx) => (
-                  <th key={idx} className="px-3 py-2 font-semibold">
+                  <th key={idx} className="px-3.5 py-2.5 font-semibold text-[#f8fafc]">
                     {renderInline(h)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)] bg-white">
+            <tbody className="divide-y divide-[#1e293b] bg-[#0f172a]">
               {rows.map((r, rIdx) => (
-                <tr key={rIdx}>
+                <tr key={rIdx} className="hover:bg-[#1e293b]/60 transition-colors">
                   {r.map((cell, cIdx) => (
-                    <td key={cIdx} className="px-3 py-2 text-[var(--z-ink-700)]">
+                    <td key={cIdx} className="px-3.5 py-2 text-[#e2e8f0]">
                       {renderInline(cell)}
                     </td>
                   ))}

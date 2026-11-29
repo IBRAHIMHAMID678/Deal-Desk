@@ -41,10 +41,10 @@ app.add_middleware(
 
 
 class CreateDealRequest(BaseModel):
-    title: str = Field(..., min_length=2, max_length=160)
+    title: str = Field(..., min_length=1, max_length=160)
     prospect_name: str = Field(..., min_length=1, max_length=120)
-    prospect_url: str = Field(..., min_length=3, max_length=400)
-    discovery_notes: str = Field(..., min_length=5, max_length=8000)
+    prospect_url: str = Field(default="", max_length=400)
+    discovery_notes: str = Field(default="", max_length=8000)
     target_budget: Optional[float] = Field(default=None, ge=0)
     target_weeks: Optional[int] = Field(default=None, ge=1, le=104)
     requested_discount_pct: float = Field(default=0.0, ge=0, le=100)
@@ -57,7 +57,7 @@ class ResolveRequest(BaseModel):
 
 
 class ChatStartRequest(BaseModel):
-    message: str = Field(..., min_length=3, max_length=8000)
+    message: str = Field(..., min_length=1, max_length=8000)
     autonomy_mode: str = Field(default="ask_for_approval", pattern="^(ask_for_approval|auto)$")
 
 

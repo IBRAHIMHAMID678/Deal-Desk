@@ -141,6 +141,12 @@ export async function streamPostSse(
     const raw = await res.text();
     try {
       const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.detail)) {
+        const msg = parsed.detail
+          .map((d: { loc?: string[]; msg?: string }) => d.msg || "Invalid input")
+          .join(", ");
+        throw new Error(msg);
+      }
       if (typeof parsed?.detail === "string") throw new Error(parsed.detail);
     } catch (e) {
       if (e instanceof Error && e.message !== raw) throw e;

@@ -35,7 +35,30 @@ They need it in 2 weeks and requested a 22% discount.
 
 ---
 
-## System Architecture
+## Core Evaluation Alignment
+
+### 1. Product Judgment (Specific, Useful, Scoped Real-World Workflow)
+* **The Real Problem**: Technical agencies and software consultants lose 4–8 hours per client manually researching prospects, calculating developer hours across spreadsheets, and drafting quotes. Sales reps frequently underquote or accept steep discounts that destroy agency margins.
+* **The Solution**: DealDesk replaces this fragmented, risky process with a focused workflow:
+  - Takes raw prospect inputs (a URL, rough notes, or conversational questions).
+  - Verifies company technical stack and legitimacy through live website crawling.
+  - Automatically maps requests to structured agency catalog modules ($75–$110/hr).
+  - Enforces deterministic margin protection (25% gross margin floor, 15% discount limit).
+  - Provides instant, executive-ready PDF, Word (DOCX), and CSV export deliverables on demand.
+
+### 2. Agent Design (Domain Context, Custom Tools, Beyond Generic Chat)
+* **Domain Context**: Embedded agency service catalog (8 standardized modules with hours, bill rates, costs, deliverables, and prerequisites) and strict business guardrails stored in Supabase PostgreSQL.
+* **Custom Tool Harness**:
+  - `prospect-researcher` Subagent: Dedicated worker with TLS browser impersonation (`curl_cffi` + `BeautifulSoup`) to extract real-world prospect context without getting blocked.
+  - `calculate_deal_economics`: Deterministic Python execution engine (zero LLM math hallucinations) calculating blended bill rates, developer costs, discount limits, and gross margins.
+  - `check_guardrail_violations`: Automated policy check enforcing margin floors, maximum discounts, and delivery timeline feasibility.
+  - Multi-Format Document Exporters: Generates formatted, client-ready ReportLab PDFs, python-docx Word proposals, and CSV models.
+* **Workflow Behavior Beyond Generic Chat**:
+  - **Multi-Agent Delegation**: Orchestrator dynamically plans, spawns subagents, gathers intelligence, and executes deterministic tools.
+  - **Human-in-the-Loop (HITL) Gate**: When policies are breached (e.g. margin below 25% or discount > 15%), the agent pauses execution in an `awaiting_approval` state, presenting specific override options (*Trim Scope to Fit*, *Ask Clarification*, or *Approve Override*).
+  - **Conversational Qualification & Reasoned Refusal**: Rejects invalid, empty, or non-commercial URLs with clear rationale; asks clarifying scoping questions when requirements are ambiguous rather than hallucinating pricing.
+
+---
 
 ```mermaid
 flowchart LR

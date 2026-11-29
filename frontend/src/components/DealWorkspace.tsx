@@ -913,8 +913,8 @@ export function DealWorkspace() {
                 )}
 
                 {streamError && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
-                    <strong>Notice:</strong> {streamError}
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs text-rose-300">
+                    <strong className="font-semibold text-rose-200">Notice:</strong> {streamError}
                   </div>
                 )}
               </>
