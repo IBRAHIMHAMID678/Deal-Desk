@@ -1132,7 +1132,9 @@ async def stream_deal_chat(deal_id: str, user_message: str) -> AsyncGenerator[Di
 
         table_rows = []
         for item in econ["line_items"]:
-            table_rows.append(f"| **{item['name']}** | {item['hours']} hrs | ${item['bill_rate']:,.0f}/hr | **${item['subtotal']:,.0f}** |")
+            rate = item.get("hourly_bill_rate", item.get("bill_rate", 0))
+            sub = item.get("subtotal_price", item.get("subtotal", 0))
+            table_rows.append(f"| **{item['name']}** | {item['hours']} hrs | ${rate:,.0f}/hr | **${sub:,.0f}** |")
         table_str = "\n".join(table_rows)
 
         budget_info = ""
