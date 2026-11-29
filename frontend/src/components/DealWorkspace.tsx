@@ -199,9 +199,9 @@ export function DealWorkspace() {
     }
   }
 
-  async function handleSubmitComposer(e?: React.FormEvent) {
+  async function handleSubmitComposer(e?: React.FormEvent, overrideText?: string) {
     if (e) e.preventDefault();
-    const raw = composerText.trim();
+    const raw = (overrideText !== undefined ? overrideText : composerText).trim();
     if ((!raw && !optUrl.trim()) || streaming) return;
 
     setStreamError("");
@@ -313,12 +313,27 @@ export function DealWorkspace() {
 
   async function handleDelete(id: string, e: React.MouseEvent) {
     e.stopPropagation();
-    await deleteDeal(id);
+    // 1. Instant optimistic UI deletion
     const remaining = deals.filter((d) => d.id !== id);
     setDeals(remaining);
     if (selectedId === id) {
-      startNewChat();
+      if (remaining.length > 0) {
+        openDeal(remaining[0].id);
+      } else {
+        startNewChat();
+      }
     }
+    // 2. Perform backend delete in background
+    try {
+      await deleteDeal(id);
+    } catch (err) {
+      console.error("Failed to delete deal:", err);
+    }
+  }
+
+  function handleQuickOptionClick(optionText: string) {
+    if (streaming) return;
+    handleSubmitComposer(undefined, optionText);
   }
 
   const traceEvents = useMemo(
@@ -348,19 +363,19 @@ export function DealWorkspace() {
             className="fixed inset-0 z-30 bg-slate-950/25 md:hidden"
             onClick={() => setSidebarOpen(false)}
           />
-          <aside className="fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-[#1e293b] bg-[#0a0f1d] md:static">
-          <div className="flex h-14 items-center justify-between px-4 border-b border-[#1e293b]">
+          <aside className="fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-[#27272a] bg-[#0c0c0e] md:static">
+          <div className="flex h-14 items-center justify-between px-4 border-b border-[#27272a]">
             <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#0284c7] to-[#0369a1] text-white font-bold text-xs shadow-xs">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white font-bold text-xs shadow-xs">
                 D
               </div>
-              <span className="text-sm font-bold tracking-tight text-[#f8fafc]">
+              <span className="text-sm font-bold tracking-tight text-[#fafafa]">
                 DealDesk
               </span>
             </div>
             <button
               onClick={() => setSidebarOpen(false)}
-              className="rounded-lg p-1.5 text-[#94a3b8] hover:bg-[#161f33] cursor-pointer"
+              className="rounded-lg p-1.5 text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa] cursor-pointer"
               aria-label="Collapse sidebar"
             >
               <PanelLeft className="h-4 w-4" />
@@ -370,7 +385,7 @@ export function DealWorkspace() {
           <div className="p-3">
             <Button
               onClick={startNewChat}
-              className="w-full justify-start bg-[#0284c7] hover:bg-[#0369a1] text-white border-0"
+              className="w-full justify-start bg-emerald-600 hover:bg-emerald-500 text-white font-medium border-0"
               size="sm"
             >
               <MessageSquarePlus className="h-4 w-4" />
@@ -379,11 +394,11 @@ export function DealWorkspace() {
           </div>
 
           <div className="flex-1 overflow-y-auto px-3 space-y-1">
-            <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+            <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#71717a]">
               Recent Chats ({deals.length})
             </div>
             {deals.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-[#64748b]">
+              <p className="px-2 py-3 text-xs text-[#71717a]">
                 No deals yet. Start a conversation on the right.
               </p>
             ) : (
@@ -404,8 +419,8 @@ export function DealWorkspace() {
                     className={cn(
                       "group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition-colors cursor-pointer",
                       isSelected
-                        ? "bg-[#161f33] text-[#38bdf8] font-semibold border border-[#1e293b]"
-                        : "text-[#94a3b8] hover:bg-[#111827] hover:text-[#f8fafc]"
+                        ? "bg-[#18181b] text-[#fafafa] font-semibold border border-[#27272a]"
+                        : "text-[#a1a1aa] hover:bg-[#121214] hover:text-[#fafafa]"
                     )}
                   >
                     <div className="flex min-w-0 items-center gap-2">
@@ -419,7 +434,7 @@ export function DealWorkspace() {
                     </div>
                     <button
                       onClick={(e) => handleDelete(d.id, e)}
-                      className="opacity-0 group-hover:opacity-100 rounded p-1 text-[#64748b] hover:text-rose-400 cursor-pointer"
+                      className="opacity-0 group-hover:opacity-100 rounded p-1 text-[#71717a] hover:text-rose-400 hover:bg-[#27272a] cursor-pointer transition-all"
                       aria-label={`Delete ${d.prospect_name}`}
                     >
                       <Trash2 className="h-3 w-3" />
@@ -430,19 +445,19 @@ export function DealWorkspace() {
             )}
           </div>
 
-          <div className="border-t border-[#1e293b] p-3 space-y-2">
+          <div className="border-t border-[#27272a] p-3 space-y-2">
             <Button
               variant="outline"
               size="sm"
-              className="w-full justify-start border-[#1e293b] bg-[#111827] text-[#cbd5e1] hover:bg-[#161f33]"
+              className="w-full justify-start border-[#27272a] bg-[#121214] text-[#e4e4e7] hover:bg-[#18181b]"
               onClick={() => setCatalogOpen(true)}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#38bdf8]" />
+              <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-400" />
               Catalog & Rules
             </Button>
             {healthInfo && (
-              <div className="flex items-center gap-1.5 px-2 text-[10px] text-[#64748b]">
-                <Database className="h-3 w-3 text-[#38bdf8]" />
+              <div className="flex items-center gap-1.5 px-2 text-[10px] text-[#71717a]">
+                <Database className="h-3 w-3 text-emerald-400" />
                 <span>
                   {healthInfo.persistence === "supabase"
                     ? "Supabase Connected"
@@ -458,18 +473,18 @@ export function DealWorkspace() {
       {/* Main Single-Chat Workspace */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Minimal Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#1e293b] bg-[#0f172a]/90 backdrop-blur-md px-4 sm:px-6">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#27272a] bg-[#09090b]/90 backdrop-blur-md px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             {!sidebarOpen && (
               <button
                 onClick={() => setSidebarOpen(true)}
-                className="rounded-lg p-1.5 text-[#94a3b8] hover:bg-[#161f33] cursor-pointer"
+                className="rounded-lg p-1.5 text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa] cursor-pointer"
                 aria-label="Open sidebar"
               >
                 <PanelLeft className="h-4 w-4" />
               </button>
             )}
-            <span className="truncate text-sm font-semibold text-[#f8fafc]">
+            <span className="truncate text-sm font-semibold text-[#fafafa]">
               {activeDeal ? activeDeal.title : "New Deal Desk Analysis"}
             </span>
             {activeDeal?.prospect_url && (
@@ -535,7 +550,7 @@ export function DealWorkspace() {
                   <button
                     type="button"
                     onClick={() => setComposerText("What kind of work do you do and what are your prices?")}
-                    className="rounded-full border border-[#1e293b] bg-[#111827] px-3.5 py-1.5 text-xs text-[#cbd5e1] hover:border-[#38bdf8] hover:text-[#f8fafc] transition-colors cursor-pointer"
+                    className="rounded-full border border-[#27272a] bg-[#121214] px-3.5 py-1.5 text-xs text-[#a1a1aa] hover:border-emerald-500 hover:text-[#fafafa] transition-colors cursor-pointer"
                   >
                     “What services and rates do you offer?”
                   </button>
@@ -553,54 +568,75 @@ export function DealWorkspace() {
                     )}
                   >
                     {m.role === "user" ? (
-                      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#0284c7] px-4 py-3 text-xs leading-relaxed text-white shadow-xs">
+                      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#27272a] border border-[#3f3f46] px-4 py-3 text-xs leading-relaxed text-[#fafafa] shadow-xs">
                         <div className="whitespace-pre-wrap">{m.content}</div>
                       </div>
                     ) : (
-                      <div className="w-full rounded-2xl border border-[#1e293b] bg-[#111827] p-5 shadow-xs space-y-4">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-[#f8fafc]">
-                          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#161f33] text-[#38bdf8] border border-[#1e293b]">
+                      <div className="w-full rounded-2xl border border-[#27272a] bg-[#121214] p-5 shadow-xs space-y-4">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[#fafafa]">
+                          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#18181b] text-emerald-400 border border-[#27272a]">
                             <Bot className="h-3.5 w-3.5" />
                           </div>
                           DealDesk
                         </div>
                         <MarkdownView content={m.content} />
 
+                        {/* 1-Click Quick Select Options */}
+                        {Array.isArray(m.metadata?.quick_options) && m.metadata.quick_options.length > 0 && !streaming && (
+                          <div className="pt-2 border-t border-[#27272a]/70">
+                            <div className="text-[11px] font-medium text-[#a1a1aa] mb-2">
+                              Select an option to quote immediately, or type your own requirements below:
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {m.metadata.quick_options.map((opt: string, optIdx: number) => (
+                                <button
+                                  key={optIdx}
+                                  type="button"
+                                  onClick={() => handleQuickOptionClick(opt)}
+                                  className="rounded-lg border border-[#3f3f46] bg-[#18181b] px-3 py-1.5 text-xs font-medium text-[#fafafa] hover:border-emerald-500 hover:bg-[#27272a] hover:text-emerald-300 transition-all cursor-pointer shadow-xs active:scale-95"
+                                >
+                                  {opt}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         {/* Export Buttons attached on demand when user confirms */}
                         {Boolean(m.metadata?.exports && Object.keys(m.metadata.exports).length > 0) && activeDeal && (
-                          <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-3 border-t border-[#1e293b]">
+                          <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-3 border-t border-[#27272a]">
                             <a
                               href={exportDownloadUrl(activeDeal.id, "pdf")}
                               download
-                              className="flex items-center justify-between rounded-xl border border-[#1e293b] bg-[#161f33] px-3.5 py-2.5 text-xs font-semibold text-[#f8fafc] hover:border-[#38bdf8] transition-colors"
+                              className="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#18181b] px-3.5 py-2.5 text-xs font-semibold text-[#fafafa] hover:border-emerald-500 hover:bg-[#27272a] transition-all"
                             >
                               <span className="flex items-center gap-2">
                                 <FileText className="h-4 w-4 text-rose-400" />
                                 Proposal (.pdf)
                               </span>
-                              <Download className="h-3.5 w-3.5 text-[#94a3b8]" />
+                              <Download className="h-3.5 w-3.5 text-[#a1a1aa]" />
                             </a>
                             <a
                               href={exportDownloadUrl(activeDeal.id, "docx")}
                               download
-                              className="flex items-center justify-between rounded-xl border border-[#1e293b] bg-[#161f33] px-3.5 py-2.5 text-xs font-semibold text-[#f8fafc] hover:border-[#38bdf8] transition-colors"
+                              className="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#18181b] px-3.5 py-2.5 text-xs font-semibold text-[#fafafa] hover:border-emerald-500 hover:bg-[#27272a] transition-all"
                             >
                               <span className="flex items-center gap-2">
                                 <FileText className="h-4 w-4 text-sky-400" />
                                 Proposal (.docx)
                               </span>
-                              <Download className="h-3.5 w-3.5 text-[#94a3b8]" />
+                              <Download className="h-3.5 w-3.5 text-[#a1a1aa]" />
                             </a>
                             <a
                               href={exportDownloadUrl(activeDeal.id, "csv")}
                               download
-                              className="flex items-center justify-between rounded-xl border border-[#1e293b] bg-[#161f33] px-3.5 py-2.5 text-xs font-semibold text-[#f8fafc] hover:border-[#38bdf8] transition-colors"
+                              className="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#18181b] px-3.5 py-2.5 text-xs font-semibold text-[#fafafa] hover:border-emerald-500 hover:bg-[#27272a] transition-all"
                             >
                               <span className="flex items-center gap-2">
                                 <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
                                 Pricing (.csv)
                               </span>
-                              <Download className="h-3.5 w-3.5 text-[#94a3b8]" />
+                              <Download className="h-3.5 w-3.5 text-[#a1a1aa]" />
                             </a>
                           </div>
                         )}
@@ -612,18 +648,18 @@ export function DealWorkspace() {
                 {/* Claude / Codex Style Thinking & Loading Indicator */}
                 {streaming && (
                   <div className="flex justify-start">
-                    <div className="rounded-2xl border border-[#1e293b] bg-[#111827] px-4 py-3 shadow-xs">
-                      <div className="flex items-center gap-2.5 text-xs text-[#cbd5e1]">
-                        <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[#161f33] text-[#38bdf8]">
+                    <div className="rounded-2xl border border-[#27272a] bg-[#121214] px-4 py-3 shadow-xs">
+                      <div className="flex items-center gap-2.5 text-xs text-[#e4e4e7]">
+                        <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[#18181b] text-emerald-400">
                           <Bot className="h-3 w-3 animate-pulse" />
                         </div>
-                        <span className="font-medium text-[#f8fafc]">DealDesk</span>
+                        <span className="font-semibold text-[#fafafa]">DealDesk</span>
                         <div className="flex items-center gap-1 pl-1">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#38bdf8] animate-bounce [animation-delay:-0.3s]" />
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#38bdf8] animate-bounce [animation-delay:-0.15s]" />
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#38bdf8] animate-bounce" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-bounce [animation-delay:-0.3s]" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-bounce [animation-delay:-0.15s]" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-bounce" />
                         </div>
-                        <span className="text-[11px] text-[#94a3b8]">Thinking...</span>
+                        <span className="text-[11px] text-[#a1a1aa]">Reasoning & Scoping...</span>
                       </div>
                     </div>
                   </div>
@@ -633,22 +669,22 @@ export function DealWorkspace() {
                 {(streaming ||
                   (activeDeal?.plan_steps && activeDeal.plan_steps.length > 0) ||
                   traceEvents.length > 0) && (
-                  <div className="rounded-2xl border border-[var(--z-blue-200)] bg-[var(--z-blue-50)]/60 overflow-hidden">
+                  <div className="rounded-xl border border-[#27272a] bg-[#121214] overflow-hidden shadow-xs">
                     <button
                       type="button"
                       onClick={() => setTraceExpanded((v) => !v)}
-                      className="flex w-full items-center justify-between px-4 py-3 text-xs font-semibold text-[var(--z-blue-900)] hover:bg-[var(--z-blue-50)] cursor-pointer"
+                      className="flex w-full items-center justify-between px-4 py-3 text-xs font-semibold text-[#fafafa] hover:bg-[#18181b] cursor-pointer transition-colors"
                     >
                       <div className="flex items-center gap-2">
                         {streaming ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--z-blue-500)]" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
                         ) : (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                         )}
-                        <span>
+                        <span className="text-[#fafafa]">
                           {streaming
-                            ? "Deep Agent is working..."
-                            : `Agent completed · ${traceEvents.length} tool steps${
+                            ? "Agent is analyzing & pricing scope..."
+                            : `Agent completed · ${traceEvents.length} verified steps${
                                 crawl.pages_fetched
                                   ? ` · ${crawl.pages_fetched} pages read`
                                   : ""
@@ -656,33 +692,33 @@ export function DealWorkspace() {
                         </span>
                       </div>
                       {traceExpanded ? (
-                        <ChevronDown className="h-4 w-4 text-[var(--z-ink-500)]" />
+                        <ChevronDown className="h-4 w-4 text-[#a1a1aa]" />
                       ) : (
-                        <ChevronRight className="h-4 w-4 text-[var(--z-ink-500)]" />
+                        <ChevronRight className="h-4 w-4 text-[#a1a1aa]" />
                       )}
                     </button>
 
                     {traceExpanded && (
-                      <div className="border-t border-[var(--z-blue-200)]/70 bg-white/80 px-4 py-3 space-y-3">
+                      <div className="border-t border-[#27272a] bg-[#18181b] px-4 py-3 space-y-3">
                         {activeDeal?.plan_steps &&
                           activeDeal.plan_steps.length > 0 && (
                             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                               {activeDeal.plan_steps.map((step, i) => (
                                 <div
                                   key={i}
-                                  className="flex items-center gap-2 text-xs text-[var(--z-ink-700)]"
+                                  className="flex items-center gap-2 text-xs text-[#e4e4e7]"
                                 >
                                   {step.status === "completed" ? (
-                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                                   ) : step.status === "in_progress" ? (
-                                    <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--z-blue-500)]" />
+                                    <Clock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                                   ) : (
-                                    <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--z-ink-300)]" />
+                                    <Circle className="h-3.5 w-3.5 shrink-0 text-[#71717a]" />
                                   )}
                                   <span
                                     className={cn(
                                       step.status === "completed" &&
-                                        "text-[var(--z-ink-500)]"
+                                        "text-[#a1a1aa]"
                                     )}
                                   >
                                     {step.content}
@@ -693,13 +729,13 @@ export function DealWorkspace() {
                           )}
 
                         {traceEvents.length > 0 && (
-                          <div className="max-h-48 overflow-y-auto space-y-1 border-t border-[var(--border-subtle)] pt-2">
+                          <div className="max-h-48 overflow-y-auto space-y-1 border-t border-[#27272a] pt-2">
                             {traceEvents.map((ev, idx) => (
                               <div
                                 key={ev.id || idx}
-                                className="flex items-start gap-2 text-[11px] text-[var(--z-ink-700)]"
+                                className="flex items-start gap-2 text-[11px] text-[#e4e4e7]"
                               >
-                                <span className="font-mono text-[10px] font-semibold uppercase text-[var(--z-blue-700)] shrink-0">
+                                <span className="font-mono text-[10px] font-semibold uppercase text-emerald-400 shrink-0">
                                   [{ev.role}]
                                 </span>
                                 <span className="truncate">{ev.content}</span>
@@ -714,19 +750,19 @@ export function DealWorkspace() {
 
                 {/* Inline Guardrail Pause Card */}
                 {activeDeal?.status === "awaiting_approval" && (
-                  <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-4 space-y-3">
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-4 space-y-3 shadow-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
-                        <ShieldAlert className="h-4 w-4 text-amber-700" />
-                        Guardrail Pause — Choose How to Proceed
+                      <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
+                        <ShieldAlert className="h-4 w-4 text-amber-400" />
+                        Human-In-The-Loop: Approval Required
                       </div>
-                      <Badge tone="amber">Ask for Approval</Badge>
+                      <Badge tone="amber">Policy Breach</Badge>
                     </div>
                     <ul className="space-y-1">
                       {activeDeal.approval_reasons.map((r, i) => (
                         <li
                           key={i}
-                          className="flex items-start gap-2 rounded-lg bg-white/90 px-3 py-1.5 text-xs text-[var(--z-ink-900)] border border-amber-200"
+                          className="flex items-start gap-2 rounded-lg bg-[#18181b] px-3 py-1.5 text-xs text-[#e4e4e7] border border-[#27272a]"
                         >
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                           <span>
@@ -787,19 +823,19 @@ export function DealWorkspace() {
 
                 {/* Downloadable Real Output Files (PDF, DOCX, CSV) + Optional Breakdown */}
                 {activeDeal && hasArtifacts && !streaming && (
-                  <div className="rounded-2xl border border-[var(--z-blue-200)] bg-white p-4 space-y-3 shadow-xs">
+                  <div className="rounded-xl border border-[#27272a] bg-[#121214] p-4 space-y-3 shadow-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[var(--z-blue-900)]">
+                      <span className="text-xs font-bold text-[#fafafa]">
                         Download Deliverables
                       </span>
-                      <div className="flex items-center gap-2 text-xs font-mono text-[var(--z-ink-700)]">
+                      <div className="flex items-center gap-2 text-xs font-mono text-[#a1a1aa]">
                         {econ.final_price !== undefined && (
-                          <span>{formatMoney(econ.final_price)}</span>
+                          <span className="text-emerald-400 font-semibold">{formatMoney(econ.final_price)}</span>
                         )}
                         {econ.gross_margin_pct !== undefined && (
                           <Badge
                             tone={
-                              econ.gross_margin_pct < 35 ? "red" : "green"
+                              econ.gross_margin_pct < 25 ? "red" : "green"
                             }
                           >
                             {econ.gross_margin_pct.toFixed(1)}% margin
@@ -812,35 +848,35 @@ export function DealWorkspace() {
                       <a
                         href={exportDownloadUrl(activeDeal.id, "pdf")}
                         download
-                        className="flex items-center justify-between rounded-xl border border-[var(--z-blue-200)] bg-[var(--z-blue-50)]/70 px-3.5 py-2.5 text-xs font-semibold text-[var(--z-blue-900)] hover:border-[var(--z-blue-500)] hover:bg-[var(--z-blue-50)] transition-colors"
+                        className="flex items-center justify-between rounded-lg border border-[#27272a] bg-[#18181b] px-3.5 py-2.5 text-xs font-semibold text-[#fafafa] hover:border-emerald-500 hover:bg-[#27272a] transition-all"
                       >
                         <span className="flex items-center gap-2">
-                          <FileText className="h-4 w-4 text-rose-600" />
+                          <FileText className="h-4 w-4 text-rose-400" />
                           Proposal (.pdf)
                         </span>
-                        <Download className="h-3.5 w-3.5" />
+                        <Download className="h-3.5 w-3.5 text-[#a1a1aa]" />
                       </a>
                       <a
                         href={exportDownloadUrl(activeDeal.id, "docx")}
                         download
-                        className="flex items-center justify-between rounded-xl border border-[var(--z-blue-200)] bg-[var(--z-blue-50)]/70 px-3.5 py-2.5 text-xs font-semibold text-[var(--z-blue-900)] hover:border-[var(--z-blue-500)] hover:bg-[var(--z-blue-50)] transition-colors"
+                        className="flex items-center justify-between rounded-lg border border-[#27272a] bg-[#18181b] px-3.5 py-2.5 text-xs font-semibold text-[#fafafa] hover:border-emerald-500 hover:bg-[#27272a] transition-all"
                       >
                         <span className="flex items-center gap-2">
-                          <FileText className="h-4 w-4 text-sky-600" />
+                          <FileText className="h-4 w-4 text-sky-400" />
                           Proposal (.docx)
                         </span>
-                        <Download className="h-3.5 w-3.5" />
+                        <Download className="h-3.5 w-3.5 text-[#a1a1aa]" />
                       </a>
                       <a
                         href={exportDownloadUrl(activeDeal.id, "csv")}
                         download
-                        className="flex items-center justify-between rounded-xl border border-[var(--z-blue-200)] bg-[var(--z-blue-50)]/70 px-3.5 py-2.5 text-xs font-semibold text-[var(--z-blue-900)] hover:border-[var(--z-blue-500)] hover:bg-[var(--z-blue-50)] transition-colors"
+                        className="flex items-center justify-between rounded-lg border border-[#27272a] bg-[#18181b] px-3.5 py-2.5 text-xs font-semibold text-[#fafafa] hover:border-emerald-500 hover:bg-[#27272a] transition-all"
                       >
                         <span className="flex items-center gap-2">
-                          <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                          <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
                           Pricing (.csv)
                         </span>
-                        <Download className="h-3.5 w-3.5" />
+                        <Download className="h-3.5 w-3.5 text-[#a1a1aa]" />
                       </a>
                     </div>
 
@@ -848,7 +884,7 @@ export function DealWorkspace() {
                     <button
                       type="button"
                       onClick={() => setDetailsExpanded((v) => !v)}
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--z-blue-700)] hover:underline cursor-pointer"
+                      className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400 hover:underline cursor-pointer"
                     >
                       {detailsExpanded ? (
                         <ChevronDown className="h-3.5 w-3.5" />
@@ -861,17 +897,17 @@ export function DealWorkspace() {
                     </button>
 
                     {detailsExpanded && (
-                      <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3 text-xs">
+                      <div className="space-y-3 border-t border-[#27272a] pt-3 text-xs">
                         {scope.custom_unpriced_gaps &&
                           scope.custom_unpriced_gaps.length > 0 && (
-                            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-900">
+                            <div className="rounded-lg border border-rose-500/30 bg-rose-950/40 p-3 text-rose-300">
                               <strong>Custom / Unpriced Gaps:</strong>{" "}
                               {scope.custom_unpriced_gaps.join(" · ")}
                             </div>
                           )}
                         {crawl.pages && crawl.pages.length > 0 && (
                           <div className="space-y-1">
-                            <div className="text-[11px] font-semibold text-[var(--z-ink-500)]">
+                            <div className="text-[11px] font-semibold text-[#a1a1aa]">
                               Crawled Sources
                             </div>
                             {crawl.pages.map((p, i) => (
@@ -883,11 +919,11 @@ export function DealWorkspace() {
                                   href={p.url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="truncate font-mono text-[var(--z-blue-700)] hover:underline"
+                                  className="truncate font-mono text-emerald-400 hover:underline"
                                 >
                                   {p.url}
                                 </a>
-                                <span className="font-mono text-[10px] text-[var(--z-ink-500)]">
+                                <span className="font-mono text-[10px] text-[#71717a]">
                                   {p.method} · HTTP {p.http_status}
                                 </span>
                               </div>
@@ -897,12 +933,12 @@ export function DealWorkspace() {
                         {files.map((f) => (
                           <details
                             key={f.file_path}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--z-off-white)] p-2.5"
+                            className="rounded-lg border border-[#27272a] bg-[#18181b] p-2.5"
                           >
-                            <summary className="cursor-pointer font-mono text-[11px] font-semibold text-[var(--z-blue-900)]">
+                            <summary className="cursor-pointer font-mono text-[11px] font-semibold text-[#fafafa] hover:text-emerald-400 transition-colors">
                               {f.file_path}
                             </summary>
-                            <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-[var(--z-ink-700)]">
+                            <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-[#a1a1aa]">
                               {f.content}
                             </pre>
                           </details>
@@ -924,20 +960,20 @@ export function DealWorkspace() {
         </div>
 
         {/* Sticky Bottom Single Chat Composer */}
-        <div className="shrink-0 border-t border-[#1e293b] bg-[#0b0f19]/95 backdrop-blur-md px-4 py-3 sm:px-6">
+        <div className="shrink-0 border-t border-[#27272a] bg-[#09090b]/95 backdrop-blur-md px-4 py-3 sm:px-6">
           <form
             onSubmit={handleSubmitComposer}
             className="mx-auto max-w-3xl space-y-2"
           >
             {!activeDeal && showOptions && (
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#1e293b] bg-[#111827] p-3 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#27272a] bg-[#121214] p-3 sm:grid-cols-5">
                 <Input
                   id="opt-url"
                   name="prospect_url"
                   placeholder="Website URL"
                   value={optUrl}
                   onChange={(e) => setOptUrl(e.target.value)}
-                  className="col-span-2 sm:col-span-2"
+                  className="col-span-2 sm:col-span-2 bg-[#18181b] border-[#27272a]"
                 />
                 <Input
                   id="opt-budget"
@@ -946,6 +982,7 @@ export function DealWorkspace() {
                   placeholder="Budget ($)"
                   value={optBudget}
                   onChange={(e) => setOptBudget(e.target.value)}
+                  className="bg-[#18181b] border-[#27272a]"
                 />
                 <Input
                   id="opt-weeks"
@@ -954,6 +991,7 @@ export function DealWorkspace() {
                   placeholder="Weeks"
                   value={optWeeks}
                   onChange={(e) => setOptWeeks(e.target.value)}
+                  className="bg-[#18181b] border-[#27272a]"
                 />
                 <Input
                   id="opt-discount"
@@ -962,11 +1000,12 @@ export function DealWorkspace() {
                   placeholder="Discount %"
                   value={optDiscount}
                   onChange={(e) => setOptDiscount(e.target.value)}
+                  className="bg-[#18181b] border-[#27272a]"
                 />
               </div>
             )}
 
-            <div className="flex items-end gap-2 rounded-2xl border border-[#1e293b] bg-[#111827] p-2 shadow-xs focus-within:border-[#0284c7] focus-within:ring-1 focus-within:ring-[#0284c7]">
+            <div className="flex items-end gap-2 rounded-2xl border border-[#27272a] bg-[#121214] p-2 shadow-xs focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500">
               <Textarea
                 id="main-chat-input"
                 name="message"
@@ -981,7 +1020,7 @@ export function DealWorkspace() {
                     handleSubmitComposer();
                   }
                 }}
-                className="min-h-[44px] max-h-36 resize-none border-0 bg-transparent px-2 py-1.5 text-sm text-[#f8fafc] placeholder:text-[#64748b] focus:ring-0"
+                className="min-h-[44px] max-h-36 resize-none border-0 bg-transparent px-2 py-1.5 text-sm text-[#fafafa] placeholder:text-[#71717a] focus:ring-0"
               />
               <div className="flex shrink-0 items-center gap-1.5 pb-0.5">
                 {!activeDeal && (
@@ -1005,7 +1044,7 @@ export function DealWorkspace() {
                         e.target.value as "ask_for_approval" | "auto"
                       )
                     }
-                    className="hidden sm:block h-8 rounded-lg border border-[#1e293b] bg-[#161f33] px-2 text-xs text-[#cbd5e1]"
+                    className="hidden sm:block h-8 rounded-lg border border-[#27272a] bg-[#18181b] px-2 text-xs text-[#e4e4e7]"
                   >
                     <option value="ask_for_approval">Ask approval</option>
                     <option value="auto">Auto</option>
@@ -1016,7 +1055,7 @@ export function DealWorkspace() {
                   size="icon"
                   disabled={streaming || (!composerText.trim() && !optUrl.trim())}
                   aria-label="Send message"
-                  className="bg-[#0284c7] hover:bg-[#0369a1] text-white"
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white"
                 >
                   {streaming ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

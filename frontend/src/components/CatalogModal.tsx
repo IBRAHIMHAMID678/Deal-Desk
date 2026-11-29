@@ -231,7 +231,7 @@ export function CatalogModal({ open, onClose }: CatalogModalProps) {
                   <label
                     key={key}
                     htmlFor={`rule-${key}`}
-                    className="flex items-center gap-2 rounded-lg border border-[var(--z-blue-200)] bg-white px-2.5 py-2 cursor-pointer"
+                    className="flex items-center gap-2 rounded-lg border border-[#27272a] bg-[#18181b] px-2.5 py-2 cursor-pointer hover:border-[#3f3f46] transition-colors"
                   >
                     <input
                       id={`rule-${key}`}
@@ -241,9 +241,9 @@ export function CatalogModal({ open, onClose }: CatalogModalProps) {
                       onChange={(e) =>
                         setRules({ ...rules, [key]: e.target.checked })
                       }
-                      className="accent-[var(--z-blue-500)]"
+                      className="accent-emerald-500"
                     />
-                    <span className="text-[var(--z-ink-700)]">{label}</span>
+                    <span className="text-[#e4e4e7]">{label}</span>
                   </label>
                 ))}
               </div>
@@ -409,22 +409,22 @@ export function CatalogModal({ open, onClose }: CatalogModalProps) {
                     <th className="px-3 py-2.5" />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)] bg-white">
+                <tbody className="divide-y divide-[#27272a] bg-[#121214]">
                   {services.map((s) => (
-                    <tr key={s.id} className="hover:bg-[var(--z-blue-50)]/50">
+                    <tr key={s.id} className="hover:bg-[#18181b] transition-colors">
                       <td className="px-3 py-2.5">
-                        <div className="font-medium text-[var(--z-ink-900)]">
+                        <div className="font-medium text-[#fafafa]">
                           {s.name}
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5">
-                          <code className="font-mono text-[10px] text-[var(--z-ink-500)]">
+                          <code className="font-mono text-[10px] text-[#a1a1aa]">
                             {s.id}
                           </code>
                           <Badge tone="blue">{s.category}</Badge>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 font-mono">{s.base_hours}h</td>
-                      <td className="px-3 py-2.5 font-mono">
+                      <td className="px-3 py-2.5 font-mono text-[#e4e4e7]">{s.base_hours}h</td>
+                      <td className="px-3 py-2.5 font-mono text-[#a1a1aa]">
                         ${s.hourly_cost}
                       </td>
                       <td className="px-3 py-2.5">
@@ -433,7 +433,7 @@ export function CatalogModal({ open, onClose }: CatalogModalProps) {
                           name={`rate-${s.id}`}
                           aria-label={`Bill rate for ${s.name}`}
                           type="number"
-                          className="w-20 rounded-md border border-[var(--border-default)] px-2 py-1 font-mono text-xs"
+                          className="w-20 rounded-md border border-[#27272a] bg-[#18181b] px-2 py-1 font-mono text-xs text-[#fafafa] focus:border-emerald-500 focus:outline-none"
                           defaultValue={s.hourly_bill_rate}
                           onBlur={(e) => {
                             const val = Number(e.target.value);
@@ -443,8 +443,8 @@ export function CatalogModal({ open, onClose }: CatalogModalProps) {
                           }}
                         />
                       </td>
-                      <td className="px-3 py-2.5 font-mono">{s.min_weeks}w</td>
-                      <td className="px-3 py-2.5 font-mono font-semibold text-[var(--z-blue-900)]">
+                      <td className="px-3 py-2.5 font-mono text-[#e4e4e7]">{s.min_weeks}w</td>
+                      <td className="px-3 py-2.5 font-mono font-semibold text-emerald-400">
                         {formatMoney(s.base_hours * s.hourly_bill_rate)}
                       </td>
                       <td className="px-3 py-2.5 text-right">

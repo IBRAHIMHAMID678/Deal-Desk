@@ -3,22 +3,22 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-blue-500)] disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
   {
     variants: {
       variant: {
         default:
-          "bg-[var(--z-blue-500)] text-white hover:bg-[var(--z-blue-700)] shadow-xs",
+          "bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs",
         navy:
-          "bg-[var(--z-blue-900)] text-white hover:bg-[var(--z-blue-700)] shadow-xs",
+          "bg-[#27272a] text-[#fafafa] hover:bg-[#3f3f46] border border-[#3f3f46] shadow-xs",
         outline:
-          "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--z-ink-900)] hover:bg-[var(--surface-card-alt)] hover:border-[var(--border-default)]",
+          "border border-[#27272a] bg-[#121214] text-[#fafafa] hover:bg-[#18181b] hover:border-[#3f3f46]",
         ghost:
-          "text-[var(--z-ink-700)] hover:bg-[var(--surface-card-alt)] hover:text-[var(--z-ink-900)]",
+          "text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa]",
         danger:
-          "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100",
+          "border border-rose-500/30 bg-rose-950/40 text-rose-300 hover:bg-rose-900/50",
         amber:
-          "bg-amber-600 text-white hover:bg-amber-700 shadow-xs",
+          "bg-amber-600 text-white hover:bg-amber-500 shadow-xs",
       },
       size: {
         default: "h-9 px-4 py-2",
@@ -54,12 +54,12 @@ const badgeVariants = cva(
   {
     variants: {
       tone: {
-        blue: "bg-[var(--z-blue-50)] text-[var(--z-blue-700)] border-[var(--z-blue-200)]",
-        navy: "bg-[var(--z-blue-900)] text-white border-[var(--z-blue-900)]",
-        green: "bg-emerald-50 text-emerald-700 border-emerald-200",
-        amber: "bg-amber-50 text-amber-800 border-amber-200",
-        red: "bg-rose-50 text-rose-700 border-rose-200",
-        neutral: "bg-[var(--z-ink-100)] text-[var(--z-ink-700)] border-[var(--border-default)]",
+        blue: "bg-emerald-950/40 text-emerald-300 border-emerald-500/30",
+        navy: "bg-[#27272a] text-[#fafafa] border-[#3f3f46]",
+        green: "bg-emerald-950/50 text-emerald-300 border-emerald-500/30",
+        amber: "bg-amber-950/50 text-amber-300 border-amber-500/30",
+        red: "bg-rose-950/50 text-rose-300 border-rose-500/30",
+        neutral: "bg-[#18181b] text-[#e4e4e7] border-[#27272a]",
       },
     },
     defaultVariants: {

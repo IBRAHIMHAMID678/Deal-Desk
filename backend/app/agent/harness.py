@@ -661,16 +661,17 @@ def parse_deal_from_chat(message: str, autonomy_mode: str = "ask_for_approval") 
     host = urlparse(raw_url).netloc.replace("www.", "") if raw_url else ""
     prospect_name = host.split(".")[0].capitalize() if host else "Prospect Lead"
 
-    # Budget ($12,000 | $12k | budget 12000)
+    # Budget ($12,000 | $12k | 1500$ | budget 12000)
     budget = None
-    b_match = re.search(r"(?:\$\s*([\d,]+(?:\.\d+)?)\s*(k)?|(?:budget|cap)\s*(?:of|is|:)?\s*\$?\s*([\d,]+(?:\.\d+)?)\s*(k)?)", message, re.I)
+    b_match = re.search(r"(?:\$\s*([\d,]+(?:\.\d+)?)\s*(k)?|([\d,]+(?:\.\d+)?)\s*\$|(?:budget|cap)\s*(?:of|is|:)?\s*\$?\s*([\d,]+(?:\.\d+)?)\s*(k)?)", message, re.I)
     if b_match:
-        num_str = b_match.group(1) or b_match.group(3)
-        k_flag = b_match.group(2) or b_match.group(4)
-        val = float(num_str.replace(",", ""))
-        if k_flag:
-            val *= 1000.0
-        budget = val
+        num_str = b_match.group(1) or b_match.group(3) or b_match.group(4)
+        k_flag = b_match.group(2) or b_match.group(5)
+        if num_str:
+            val = float(num_str.replace(",", ""))
+            if k_flag:
+                val *= 1000.0
+            budget = val
 
     # Timeline (e.g. 4 weeks, 2w)
     weeks = None
@@ -889,6 +890,49 @@ async def stream_conversational_start(deal_id: str, user_message: str) -> AsyncG
     yield _format_sse("done", {"deal": repo.get_deal(deal_id), "files": [], "exports": {}, "events": repo.get_events(deal_id)})
 
 
+def extract_service_ids_from_text(text: str) -> List[str]:
+    low = text.lower()
+    selected: List[str] = []
+
+    # AI Chat Agent / Support Bot
+    if any(k in low for k in ["chat", "support bot", "inbox", "ai support", "ai chat"]):
+        selected.append("svc-ai-chat-agent")
+
+    # Voice Receptionist
+    if any(k in low for k in ["voice", "receptionist", "phone", "hotline", "call", "sms follow"]):
+        selected.append("svc-voice-receptionist")
+
+    # CRM Pipeline Sync
+    if any(k in low for k in ["crm", "pipeline", "lead sync", "lead qual"]):
+        selected.append("svc-crm-pipeline-sync")
+
+    # Knowledge Base / FAQ
+    if any(k in low for k in ["knowledge", "rag", "faq", "policy hub", "search hub"]):
+        selected.append("svc-knowledge-rag")
+
+    # Custom API Bridge
+    if any(k in low for k in ["custom api", "api bridge", "webhook"]):
+        selected.append("svc-custom-api-bridge")
+
+    # HIPAA Hardening
+    if any(k in low for k in ["hipaa", "baa", "medical compliance"]):
+        selected.append("svc-hipaa-hardening")
+
+    # Calendar Booking
+    if any(k in low for k in ["calendar", "booking", "schedule", "appointment"]):
+        selected.append("svc-booking-calendar")
+
+    # Analytics & Ops Dashboard
+    if any(k in low for k in ["analytics", "dashboard", "conversion insights", "ops dashboard"]):
+        selected.append("svc-analytics-insights")
+
+    # Full Bundle
+    if any(k in low for k in ["full bundle", "full agency bundle", "full suite", "e-commerce suite"]):
+        return ["svc-ai-chat-agent", "svc-voice-receptionist", "svc-crm-pipeline-sync"]
+
+    return list(dict.fromkeys(selected))
+
+
 async def stream_smart_deal_start(deal_id: str, user_message: str) -> AsyncGenerator[Dict[str, str], None]:
     deal = repo.get_deal(deal_id)
     if not deal:
@@ -941,15 +985,22 @@ async def stream_smart_deal_start(deal_id: str, user_message: str) -> AsyncGener
         )
         resp = await llm.ainvoke([SystemMessage(content="You are a senior technical agency deal architect."), HumanMessage(content=sum_prompt)])
 
+        quick_opts = [
+            "🤖 AI Support Bot ($1,190 · 14h)",
+            "📞 24/7 Voice Receptionist ($1,900 · 20h)",
+            "🔄 CRM Lead Qualification ($900 · 12h)",
+            "📚 Game FAQs Knowledge Hub ($1,200 · 15h)",
+            "📊 Conversion Insights Dashboard ($850 · 10h)",
+            "🚀 Full E-Commerce Suite ($3,990 · 46h)",
+        ]
+
         clarification_msg = (
             f"I've inspected **{prospect_name}** (`{raw_url}`):\n\n"
             f"{resp.content}\n\n"
-            "**To build an accurate quote for this client:**\n"
-            "1. Which services do they need? (e.g. AI Chat Agent, Voice Receptionist, CRM Pipeline Sync, HIPAA Compliance)\n"
-            "2. Do they have a target budget or delivery deadline (weeks)?"
+            "**Select a package below to quote immediately, or type your custom budget and requirements:**"
         )
         repo.update_deal(deal_id, {"status": "needs_clarification", "crawl_report": crawl_report})
-        chat_ev = repo.append_event(deal_id, "chat", "assistant", clarification_msg, {"exports": {}})
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", clarification_msg, {"exports": {}, "quick_options": quick_opts})
         yield _format_sse("chat", chat_ev)
         yield _format_sse("done", {"deal": repo.get_deal(deal_id), "files": [], "exports": {}, "events": repo.get_events(deal_id)})
         return
@@ -994,6 +1045,139 @@ async def stream_deal_chat(deal_id: str, user_message: str) -> AsyncGenerator[Di
         repo.update_deal(deal_id, parsed)
         async for ev in stream_smart_deal_start(deal_id, user_message):
             yield ev
+        return
+
+    # 2.5 Direct Service Selection or Budget/Timeline Quoting (Fast, direct, deterministic, 0-hallucination):
+    extracted_services = extract_service_ids_from_text(user_message)
+    extracted_budget = None
+    b_match = re.search(r"(?:\$\s*([\d,]+(?:\.\d+)?)\s*(k)?|([\d,]+(?:\.\d+)?)\s*\$|(?:budget|cap)\s*(?:of|is|:)?\s*\$?\s*([\d,]+(?:\.\d+)?)\s*(k)?)", user_message, re.I)
+    if b_match:
+        num_str = b_match.group(1) or b_match.group(3) or b_match.group(4)
+        k_flag = b_match.group(2) or b_match.group(5)
+        if num_str:
+            val = float(num_str.replace(",", ""))
+            if k_flag:
+                val *= 1000.0
+            extracted_budget = val
+
+    extracted_weeks = None
+    w_match = re.search(r"(\d+)\s*(?:weeks?|wks?|w\b)", user_message, re.I)
+    if w_match:
+        extracted_weeks = max(1, int(w_match.group(1)))
+
+    extracted_discount = 0.0
+    d_match = re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:discount|off)", user_message, re.I)
+    if d_match:
+        extracted_discount = min(100.0, float(d_match.group(1)))
+
+    existing_services = (deal.get("scope_analysis") or {}).get("selected_service_ids") or []
+    if not existing_services:
+        for ev in repo.get_events(deal_id):
+            if ev.get("role") == "user":
+                prior = extract_service_ids_from_text(ev.get("content", ""))
+                if prior:
+                    existing_services = prior
+                    break
+
+    has_scoping_intent = bool(extracted_services or extracted_budget is not None or extracted_weeks is not None or extracted_discount > 0)
+    target_services = extracted_services or existing_services
+
+    if has_scoping_intent and (deal.get("prospect_url") or deal.get("status") in ("needs_clarification", "new", "conversation")):
+        repo.append_event(deal_id, "chat", "user", user_message)
+        if not target_services:
+            target_services = ["svc-ai-chat-agent"]
+
+        target_budget = extracted_budget if extracted_budget is not None else deal.get("target_budget")
+        target_weeks = extracted_weeks if extracted_weeks is not None else deal.get("target_weeks")
+        target_discount = extracted_discount if extracted_discount > 0 else float(deal.get("requested_discount_pct") or 0.0)
+
+        econ = calculate_deal_economics(
+            selected_service_ids=target_services,
+            requested_discount_pct=target_discount,
+            target_weeks=target_weeks,
+            target_budget=target_budget,
+        )
+        guard = evaluate_guardrails(
+            economics=econ,
+            custom_unpriced_gaps=[],
+            compliance_flags=[],
+            crawl_status=(deal.get("crawl_report") or {}).get("overall_status", "ok"),
+            missing_client_info=[],
+        )
+
+        scope_obj = {
+            "selected_service_ids": [i["service_id"] for i in econ["line_items"]],
+            "invalid_service_ids": econ["invalid_service_ids"],
+            "custom_unpriced_gaps": [],
+            "compliance_flags": [],
+            "missing_client_info": [],
+            "risks": [],
+        }
+
+        new_status = "awaiting_approval" if guard["requires_approval"] else "ready"
+        updated_deal = repo.update_deal(
+            deal_id,
+            {
+                "target_budget": target_budget,
+                "target_weeks": target_weeks,
+                "requested_discount_pct": target_discount,
+                "calculated_economics": econ,
+                "scope_analysis": scope_obj,
+                "approval_reasons": guard["reasons"],
+                "status": new_status,
+            },
+        )
+        repo.upsert_workspace_file(deal_id, "02_scope_and_gaps.json", json.dumps(scope_obj, indent=2))
+        repo.upsert_workspace_file(deal_id, "03_pricing_and_margin.json", json.dumps(econ, indent=2))
+
+        table_rows = []
+        for item in econ["line_items"]:
+            table_rows.append(f"| **{item['name']}** | {item['hours']} hrs | ${item['bill_rate']:,.0f}/hr | **${item['subtotal']:,.0f}** |")
+        table_str = "\n".join(table_rows)
+
+        budget_info = ""
+        if target_budget:
+            diff = target_budget - econ["final_price"]
+            if diff >= 0:
+                budget_info = f"- **Client Target Budget:** ${target_budget:,.0f} *(Surplus: ${diff:,.0f} under budget)*\n"
+            else:
+                budget_info = f"- **Client Target Budget:** ${target_budget:,.0f} *(Deficit: ${abs(diff):,.0f} over budget)*\n"
+
+        timeline_info = f"- **Estimated Timeline:** {econ['min_required_weeks']}–{econ['min_required_weeks'] + 1} weeks"
+        if target_weeks:
+            timeline_info += f" *(Client launch window: {target_weeks} weeks)*"
+
+        prospect_name = deal.get("prospect_name") or "Client"
+        proposal_md = (
+            f"### Tailored Quote for {prospect_name}\n\n"
+            f"Here is your verified, margin-protected proposal breakdown:\n\n"
+            f"| Module | Effort | Bill Rate | Subtotal |\n"
+            f"|---|---|---|---|\n"
+            f"{table_str}\n\n"
+            f"#### Commercial Summary:\n"
+            f"- **Total Quoted Price:** **${econ['final_price']:,.2f}**\n"
+            f"{budget_info}"
+            f"{timeline_info}\n"
+            f"- **Protected Gross Margin:** **{econ['gross_margin_pct']:.1f}%** *(Agency minimum floor: 25%)*\n"
+            f"- **Deliverables Included:** Core production setup, API wiring, QA validation, and handoff documentation.\n\n"
+        )
+        if guard["requires_approval"]:
+            proposal_md += "⚠️ **Managerial Review Notice:** This quote triggered one or more business policy rules. Review the options in the approval panel above.\n\n"
+        else:
+            proposal_md += "Would you like me to generate a PDF proposal, Word document (DOCX), or CSV pricing spreadsheet for this quote?\n"
+
+        quick_opts = [
+            "📄 Generate PDF & Word Proposal",
+            "🔄 Add CRM Lead Sync (+$900)",
+            "📞 Add 24/7 Voice Intake (+$1,900)",
+            "📊 Add Analytics Dashboard (+$850)",
+            "✏️ Adjust Target Budget or Timeline",
+        ]
+
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", proposal_md, {"exports": {}, "quick_options": quick_opts})
+        yield _format_sse("chat", chat_ev)
+        yield _format_sse("deal_update", {"deal": updated_deal, "files": repo.get_workspace_files(deal_id)})
+        yield _format_sse("done", {"deal": updated_deal, "files": repo.get_workspace_files(deal_id), "exports": {}, "events": repo.get_events(deal_id)})
         return
 
     # 3. Standard Conversational or LangGraph Agent Chat Execution:
