@@ -1,42 +1,42 @@
 @import "tailwindcss";
 
-/* Z360 Design Tokens — derived directly from z360.biz/platform/ */
+/* Executive Dark Slate / Midnight Theme - Refined, Professional, Anti-Slop */
 :root {
-  --z-blue-900: #0b3a4a;
-  --z-blue-700: #146d8a;
-  --z-blue-500: #1facd3;
-  --z-blue-300: #94d5f4;
-  --z-blue-200: #d4f6ff;
-  --z-blue-100: #e4f5fd;
-  --z-blue-50: #f3fcff;
-  --z-blue-25: #ebfaff;
+  --z-blue-900: #0f172a;
+  --z-blue-700: #0284c7;
+  --z-blue-500: #38bdf8;
+  --z-blue-300: #7dd3fc;
+  --z-blue-200: #1e293b;
+  --z-blue-100: #162032;
+  --z-blue-50: #0e1726;
+  --z-blue-25: #0b1120;
 
-  --z-ink-900: #12181c;
-  --z-ink-700: #3a4348;
-  --z-ink-500: #6b767b;
-  --z-ink-300: #a6b0b4;
-  --z-ink-150: #d7dfe2;
-  --z-ink-100: #e9eef0;
+  --z-ink-900: #f8fafc;
+  --z-ink-700: #e2e8f0;
+  --z-ink-500: #94a3b8;
+  --z-ink-300: #64748b;
+  --z-ink-150: #334155;
+  --z-ink-100: #1e293b;
 
   --z-white: #ffffff;
-  --z-off-white: #fbfbfb;
-  --z-warm-alt: #f6f5f4;
+  --z-off-white: #0c1220;
+  --z-warm-alt: #090e1a;
 
-  --surface-page: var(--z-white);
-  --surface-page-tint: var(--z-off-white);
-  --surface-card: var(--z-white);
-  --surface-card-alt: var(--z-blue-50);
-  --surface-sunken: var(--z-ink-100);
-  --surface-inverse: var(--z-ink-900);
+  --surface-page: #0b0f19;
+  --surface-page-tint: #0e1526;
+  --surface-card: #111827;
+  --surface-card-alt: #161f33;
+  --surface-sunken: #090d16;
+  --surface-inverse: #ffffff;
 
-  --border-subtle: var(--z-ink-100);
-  --border-default: var(--z-ink-150);
-  --border-strong: var(--z-ink-300);
-  --border-focus: var(--z-blue-500);
+  --border-subtle: #1e293b;
+  --border-default: #334155;
+  --border-strong: #475569;
+  --border-focus: #38bdf8;
 
-  --accent-core: var(--z-blue-500);
-  --accent-core-strong: var(--z-blue-700);
-  --hc-radius: 20px;
+  --accent-core: #0284c7;
+  --accent-core-strong: #0369a1;
+  --hc-radius: 16px;
   --hc-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --radius: 0.625rem;
 }
@@ -48,29 +48,30 @@
 
 .z360-canvas {
   background:
-    radial-gradient(65% 420px at 18% 0%, rgba(212, 246, 255, 0.55) 0%, rgba(255, 255, 255, 0) 70%),
-    radial-gradient(50% 360px at 88% 0%, rgba(228, 245, 253, 0.55) 0%, rgba(255, 255, 255, 0) 70%),
-    var(--z-off-white);
+    radial-gradient(55% 400px at 20% 0%, rgba(14, 116, 144, 0.18) 0%, transparent 70%),
+    radial-gradient(45% 360px at 85% 0%, rgba(3, 105, 161, 0.15) 0%, transparent 70%),
+    #0b0f19;
+  color: #e2e8f0;
 }
 
 .z360-card {
   background: var(--surface-card);
-  border: 1px solid var(--z-blue-100);
-  border-radius: 18px;
-  box-shadow: 0 20px 44px -32px rgba(31, 172, 211, 0.42);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: 0 10px 30px -15px rgba(0, 0, 0, 0.5);
   transition: border-color 220ms var(--hc-ease), box-shadow 220ms var(--hc-ease);
 }
 
 .z360-window {
-  background: linear-gradient(180deg, rgba(243, 252, 255, 0.9) 0%, #ffffff 38%);
-  border: 1px solid var(--z-blue-200);
+  background: #111827;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--hc-radius);
-  box-shadow: 0 24px 54px -30px rgba(20, 109, 138, 0.32);
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.6);
 }
 
 .z360-soft-panel {
-  background: linear-gradient(180deg, #ffffff 0%, var(--z-blue-50) 100%);
-  border: 1px solid var(--z-blue-200);
+  background: #161f33;
+  border: 1px solid var(--border-subtle);
   border-radius: 14px;
 }
 

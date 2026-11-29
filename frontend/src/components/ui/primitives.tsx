@@ -12,9 +12,9 @@ const buttonVariants = cva(
         navy:
           "bg-[var(--z-blue-900)] text-white hover:bg-[var(--z-blue-700)] shadow-xs",
         outline:
-          "border border-[var(--border-default)] bg-white text-[var(--z-ink-900)] hover:bg-[var(--z-blue-50)] hover:border-[var(--z-blue-300)]",
+          "border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--z-ink-900)] hover:bg-[var(--surface-card-alt)] hover:border-[var(--border-default)]",
         ghost:
-          "text-[var(--z-ink-700)] hover:bg-[var(--z-blue-50)] hover:text-[var(--z-blue-900)]",
+          "text-[var(--z-ink-700)] hover:bg-[var(--surface-card-alt)] hover:text-[var(--z-ink-900)]",
         danger:
           "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100",
         amber:
@@ -85,7 +85,7 @@ export function Input({
   return (
     <input
       className={cn(
-        "flex h-9 w-full rounded-[10px] border border-[var(--border-default)] bg-white px-3 py-1.5 text-sm text-[var(--z-ink-900)] placeholder:text-[var(--z-ink-300)] focus:border-[var(--z-blue-500)] focus:outline-none focus:ring-2 focus:ring-[var(--z-blue-200)]",
+        "flex h-9 w-full rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-1.5 text-sm text-[var(--z-ink-900)] placeholder:text-[var(--z-ink-500)] focus:border-[var(--z-blue-500)] focus:outline-none focus:ring-1 focus:ring-[var(--z-blue-500)]",
         className
       )}
       {...props}
@@ -100,7 +100,7 @@ export function Textarea({
   return (
     <textarea
       className={cn(
-        "flex min-h-[84px] w-full rounded-[10px] border border-[var(--border-default)] bg-white px-3 py-2 text-sm text-[var(--z-ink-900)] placeholder:text-[var(--z-ink-300)] focus:border-[var(--z-blue-500)] focus:outline-none focus:ring-2 focus:ring-[var(--z-blue-200)]",
+        "flex min-h-[84px] w-full rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--z-ink-900)] placeholder:text-[var(--z-ink-500)] focus:border-[var(--z-blue-500)] focus:outline-none focus:ring-1 focus:ring-[var(--z-blue-500)]",
         className
       )}
       {...props}

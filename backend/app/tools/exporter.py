@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from docx import Document
-from docx.shared import Pt, RGBColor
+from docx.shared import Inches, Pt, RGBColor
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -96,13 +96,20 @@ def generate_docx_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> by
     items: List[Dict[str, Any]] = econ.get("line_items") or []
 
     doc = Document()
+    for section in doc.sections:
+        section.top_margin = Inches(1)
+        section.bottom_margin = Inches(1)
+        section.left_margin = Inches(1)
+        section.right_margin = Inches(1)
+
     title = doc.add_heading(f"{deal.get('prospect_name', 'Client')} — Scoped Proposal", level=0)
     for run in title.runs:
-        run.font.color.rgb = RGBColor(0x0B, 0x3A, 0x4A)
+        run.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
 
     meta = doc.add_paragraph()
+    meta.paragraph_format.space_after = Pt(12)
     meta.add_run("Website: ").bold = True
-    meta.add_run(f"{deal.get('prospect_url', '')}\n")
+    meta.add_run(f"{deal.get('prospect_url', '')}   |   ")
     meta.add_run("Status: ").bold = True
     meta.add_run(f"{deal.get('status', '')}   |   ")
     meta.add_run("Quoted Total: ").bold = True
@@ -111,15 +118,20 @@ def generate_docx_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> by
     meta.add_run(f"{econ.get('gross_margin_pct', 0):.1f}%")
 
     if file_map.get("01_prospect_intel.md"):
-        doc.add_heading("1. Prospect Intelligence (Grounded)", level=1)
+        h = doc.add_heading("1. Prospect Intelligence (Grounded Live Website)", level=1)
+        h.paragraph_format.space_before = Pt(14)
+        h.paragraph_format.space_after = Pt(6)
         for line in file_map["01_prospect_intel.md"].splitlines():
             clean = line.strip()
             if clean and not clean.startswith("#"):
                 p = doc.add_paragraph(clean.lstrip("-* ").strip())
-                p.paragraph_format.space_after = Pt(3)
+                p.paragraph_format.space_after = Pt(4)
+                p.paragraph_format.line_spacing = 1.15
 
     if items:
-        doc.add_heading("2. Scoped Services & Pricing", level=1)
+        h = doc.add_heading("2. Scoped Services & Pricing Breakdown", level=1)
+        h.paragraph_format.space_before = Pt(14)
+        h.paragraph_format.space_after = Pt(6)
         tbl = doc.add_table(rows=1, cols=4)
         tbl.style = "Light Grid Accent 1"
         hdr = tbl.rows[0].cells
@@ -135,34 +147,45 @@ def generate_docx_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> by
             row[3].text = f"${it.get('subtotal_price', 0):,.2f}"
 
         summary_p = doc.add_paragraph()
-        summary_p.paragraph_format.space_before = Pt(6)
+        summary_p.paragraph_format.space_before = Pt(10)
+        summary_p.paragraph_format.space_after = Pt(10)
         summary_p.add_run(
-            f"Total Effort: {econ.get('total_hours', 0)}h | "
-            f"Min Delivery: {econ.get('min_required_weeks', 1)} weeks | "
-            f"Rush Fee: ${econ.get('rush_fee_amount', 0):,.2f} | "
-            f"Discount: -${econ.get('discount_amount', 0):,.2f} | "
+            f"Total Hours: {econ.get('total_hours', 0)}h   |   "
+            f"Min Timeline: {econ.get('min_required_weeks', 1)} weeks   |   "
+            f"Rush Fee: ${econ.get('rush_fee_amount', 0):,.2f}   |   "
+            f"Discount: -${econ.get('discount_amount', 0):,.2f}   |   "
             f"Final Quoted Price: ${econ.get('final_price', 0):,.2f}"
         ).bold = True
 
     gaps = scope.get("custom_unpriced_gaps") or []
     if gaps:
-        doc.add_heading("3. Custom / Unpriced Gaps (Out of Fixed Scope)", level=1)
+        h = doc.add_heading("3. Custom / Unpriced Scope Gaps (Excluded from Fixed Quote)", level=1)
+        h.paragraph_format.space_before = Pt(14)
+        h.paragraph_format.space_after = Pt(6)
         for g in gaps:
-            doc.add_paragraph(g, style="List Bullet")
+            p = doc.add_paragraph(g, style="List Bullet")
+            p.paragraph_format.space_after = Pt(3)
 
     if file_map.get("05_client_proposal.md"):
-        doc.add_heading("4. Executive Proposal", level=1)
+        h = doc.add_heading("4. Executive Proposal", level=1)
+        h.paragraph_format.space_before = Pt(14)
+        h.paragraph_format.space_after = Pt(6)
         for line in file_map["05_client_proposal.md"].splitlines():
             clean = line.strip()
             if clean and not clean.startswith("#"):
-                doc.add_paragraph(clean.lstrip("-* ").strip())
+                p = doc.add_paragraph(clean.lstrip("-* ").strip())
+                p.paragraph_format.space_after = Pt(4)
+                p.paragraph_format.line_spacing = 1.15
 
     if file_map.get("06_followup_email.md"):
-        doc.add_heading("5. Client Follow-up Email", level=1)
+        h = doc.add_heading("5. Client Follow-up Communication", level=1)
+        h.paragraph_format.space_before = Pt(14)
+        h.paragraph_format.space_after = Pt(6)
         for line in file_map["06_followup_email.md"].splitlines():
             clean = line.strip()
             if clean and not clean.startswith("#"):
-                doc.add_paragraph(clean)
+                p = doc.add_paragraph(clean)
+                p.paragraph_format.space_after = Pt(4)
 
     out = io.BytesIO()
     doc.save(out)
@@ -179,33 +202,35 @@ def generate_pdf_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> byt
     doc = SimpleDocTemplate(
         buf,
         pagesize=LETTER,
-        leftMargin=42,
-        rightMargin=42,
-        topMargin=42,
-        bottomMargin=42,
+        leftMargin=48,
+        rightMargin=48,
+        topMargin=48,
+        bottomMargin=48,
     )
     styles = getSampleStyleSheet()
-    navy = colors.HexColor("#0b3a4a")
-    cyan = colors.HexColor("#1facd3")
-    soft_bg = colors.HexColor("#f3fcff")
-    ink = colors.HexColor("#12181c")
+    navy = colors.HexColor("#0f172a")
+    teal = colors.HexColor("#0284c7")
+    soft_bg = colors.HexColor("#f8fafc")
+    ink = colors.HexColor("#1e293b")
+    border_color = colors.HexColor("#cbd5e1")
 
-    h1 = ParagraphStyle("ZTitle", parent=styles["Heading1"], fontSize=18, textColor=navy, spaceAfter=6)
-    h2 = ParagraphStyle("ZH2", parent=styles["Heading2"], fontSize=12, textColor=navy, spaceBefore=12, spaceAfter=4)
-    body = ParagraphStyle("ZBody", parent=styles["Normal"], fontSize=9.5, leading=13, textColor=ink, spaceAfter=4)
+    h1 = ParagraphStyle("ZTitle", parent=styles["Heading1"], fontSize=18, leading=22, textColor=navy, spaceAfter=8)
+    h2 = ParagraphStyle("ZH2", parent=styles["Heading2"], fontSize=12, leading=16, textColor=navy, spaceBefore=14, spaceAfter=6)
+    meta_style = ParagraphStyle("ZMeta", parent=styles["Normal"], fontSize=9, leading=13, textColor=colors.HexColor("#475569"), spaceAfter=12)
+    body = ParagraphStyle("ZBody", parent=styles["Normal"], fontSize=9.5, leading=14, textColor=ink, spaceAfter=5)
 
     story: List[Any] = []
     story.append(Paragraph(f"DealDesk Scoped Proposal — {deal.get('prospect_name', 'Prospect')}", h1))
     story.append(
         Paragraph(
-            f"<b>Website:</b> {deal.get('prospect_url', '')} &nbsp;|&nbsp; "
-            f"<b>Status:</b> {deal.get('status', '')} &nbsp;|&nbsp; "
+            f"<b>Website:</b> {deal.get('prospect_url', 'N/A')} &nbsp;|&nbsp; "
+            f"<b>Status:</b> {deal.get('status', 'Ready').upper()} &nbsp;|&nbsp; "
             f"<b>Quoted Total:</b> ${econ.get('final_price', 0):,.2f} &nbsp;|&nbsp; "
-            f"<b>Margin:</b> {econ.get('gross_margin_pct', 0):.1f}%",
-            body,
+            f"<b>Gross Margin:</b> {econ.get('gross_margin_pct', 0):.1f}%",
+            meta_style,
         )
     )
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 4))
 
     if items:
         story.append(Paragraph("Scoped Modules & Pricing Breakdown", h2))
@@ -225,42 +250,45 @@ def generate_pdf_bytes(deal: Dict[str, Any], files: List[Dict[str, Any]]) -> byt
             table_data.append(["Discount", "", f"-{econ.get('discount_pct', 0)}%", f"-${econ['discount_amount']:,.2f}"])
         table_data.append(["Final Quoted Total", f"{econ.get('total_hours', 0)}h", f"{econ.get('min_required_weeks', 1)}w min", f"${econ.get('final_price', 0):,.2f}"])
 
-        t = Table(table_data, colWidths=[270, 60, 85, 105])
+        t = Table(table_data, colWidths=[260, 60, 85, 110])
         t.setStyle(
             TableStyle(
                 [
                     ("BACKGROUND", (0, 0), (-1, 0), navy),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                    ("FONTSIZE", (0, 0), (-1, -1), 9),
                     ("BACKGROUND", (0, -1), (-1, -1), soft_bg),
                     ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d7dfe2")),
+                    ("GRID", (0, 0), (-1, -1), 0.5, border_color),
                     ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                    ("LINEABOVE", (0, 0), (-1, 0), 1.5, cyan),
+                    ("TOPPADDING", (0, 0), (-1, -1), 6),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                    ("LINEABOVE", (0, 0), (-1, 0), 1.5, teal),
                 ]
             )
         )
         story.append(t)
+        story.append(Spacer(1, 8))
 
     gaps = scope.get("custom_unpriced_gaps") or []
     if gaps:
-        story.append(Paragraph("Custom / Unpriced Scope Gaps (Excluded)", h2))
+        story.append(Paragraph("Custom / Unpriced Scope Gaps (Excluded from Quote)", h2))
         for g in gaps:
             story.append(Paragraph(f"• {g}", body))
+        story.append(Spacer(1, 6))
 
     if file_map.get("01_prospect_intel.md"):
         story.append(Paragraph("Grounded Website Intelligence", h2))
-        for line in file_map["01_prospect_intel.md"].splitlines()[:18]:
+        for line in file_map["01_prospect_intel.md"].splitlines()[:16]:
             clean = line.strip().lstrip("# ").replace("**", "")
             if clean:
                 story.append(Paragraph(clean, body))
+        story.append(Spacer(1, 6))
 
     if file_map.get("05_client_proposal.md"):
-        story.append(Paragraph("Proposal Summary", h2))
-        for line in file_map["05_client_proposal.md"].splitlines()[:28]:
+        story.append(Paragraph("Executive Proposal Summary", h2))
+        for line in file_map["05_client_proposal.md"].splitlines()[:24]:
             clean = line.strip().lstrip("# ").replace("**", "")
             if clean:
                 story.append(Paragraph(clean, body))

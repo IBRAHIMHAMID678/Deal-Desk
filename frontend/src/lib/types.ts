@@ -3,6 +3,7 @@ export type DealStatus =
   | "running"
   | "awaiting_approval"
   | "needs_clarification"
+  | "conversation"
   | "ready"
   | "approved"
   | "rejected";

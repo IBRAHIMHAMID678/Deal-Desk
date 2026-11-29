@@ -129,10 +129,10 @@ export function CatalogModal({ open, onClose }: CatalogModalProps) {
       aria-labelledby="catalog-modal-title"
     >
       <div
-        className="z360-window z-enter flex max-h-[88vh] w-full max-w-4xl flex-col bg-white"
+        className="z-enter flex max-h-[88vh] w-full max-w-4xl flex-col rounded-2xl border border-[#1e293b] bg-[#111827] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
+        <div className="flex items-center justify-between border-b border-[#1e293b] px-6 py-4">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--z-blue-700)]">
               <ShieldCheck className="h-3.5 w-3.5" />

@@ -168,10 +168,10 @@ def _build_deal_agent(deal_id: str):
     @tool
     def score_and_price_deal(
         selected_service_ids: List[str],
-        custom_unpriced_gaps: List[str],
-        compliance_flags: List[str],
-        missing_client_info: List[str],
-        risks: List[str],
+        custom_unpriced_gaps: Optional[List[str]] = None,
+        compliance_flags: Optional[List[str]] = None,
+        missing_client_info: Optional[List[str]] = None,
+        risks: Optional[List[str]] = None,
         requested_discount_pct: Optional[float] = None,
         target_weeks: Optional[int] = None,
         target_budget: Optional[float] = None,
@@ -180,6 +180,10 @@ def _build_deal_agent(deal_id: str):
         Deterministically computes hours, cost, rush fees, price, and gross margin using ONLY valid database service IDs,
         then evaluates company guardrail rules. Always call this before finalizing or requesting approval.
         """
+        custom_unpriced_gaps = list(custom_unpriced_gaps or [])
+        compliance_flags = list(compliance_flags or [])
+        missing_client_info = list(missing_client_info or [])
+        risks = list(risks or [])
         current_deal = repo.get_deal(deal_id) or deal
         if not run_ctx.get("crawled_once") and current_deal.get("prospect_url") and "example.com" not in current_deal.get("prospect_url", ""):
             return (
@@ -579,7 +583,6 @@ async def _stream_agent_execution(
 
         updated = repo.update_deal(deal_id, {"status": "awaiting_approval"})
         all_files = repo.get_workspace_files(deal_id)
-        exports = export_all_for_deal(updated, all_files)
         yield _format_sse("plan", {"todos": updated.get("plan_steps", [])})
 
         econ = updated.get("calculated_economics") or {}
@@ -590,8 +593,9 @@ async def _stream_agent_execution(
             f"- **Gross Margin:** {econ.get('gross_margin_pct', 0):.1f}%\n"
             f"- **Guardrails Triggered:** {len(reasons)}\n\n"
             + "\n".join(f"- **[{r['code']}]** {r['message']}" for r in reasons)
+            + "\n\n*Review required: you can approve an override, trim to budget, or ask questions.*"
         )
-        chat_ev = repo.append_event(deal_id, "chat", "assistant", summary_md, {"exports": exports})
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", summary_md, {"exports": {}})
         yield _format_sse("chat", chat_ev)
 
         ev = repo.append_event(
@@ -606,7 +610,7 @@ async def _stream_agent_execution(
             {
                 "deal": updated,
                 "files": all_files,
-                "exports": exports,
+                "exports": {},
                 "event": ev,
             },
         )
@@ -620,7 +624,6 @@ async def _stream_agent_execution(
             final_deal = repo.update_deal(deal_id, {"status": "ready"})
 
     all_files = repo.get_workspace_files(deal_id)
-    exports = export_all_for_deal(final_deal, all_files) if final_deal.get("calculated_economics") else {}
     econ = final_deal.get("calculated_economics") or {}
     if econ.get("line_items"):
         items_md = "\n".join(
@@ -632,9 +635,9 @@ async def _stream_agent_execution(
             f"- **Quoted Total:** **${econ.get('final_price', 0):,.2f}** ({econ.get('total_hours', 0)}h · {econ.get('min_required_weeks', 1)}w min)\n"
             f"- **Gross Margin:** **{econ.get('gross_margin_pct', 0):.1f}%** (Profit: ${econ.get('gross_profit', 0):,.2f})\n\n"
             f"#### Included Modules\n{items_md}\n\n"
-            f"Your **PDF Proposal**, **DOCX Word Document**, and **CSV Pricing Breakdown** are ready to download below."
+            f"**Do you want a PDF file, DOCX Word document, or CSV spreadsheet?** Let me know and I will generate your download package."
         )
-        chat_ev = repo.append_event(deal_id, "chat", "assistant", summary_md, {"exports": exports})
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", summary_md, {"exports": {}})
         yield _format_sse("chat", chat_ev)
 
     yield _format_sse(
@@ -642,7 +645,7 @@ async def _stream_agent_execution(
         {
             "deal": final_deal,
             "files": all_files,
-            "exports": exports,
+            "exports": {},
             "events": repo.get_events(deal_id),
         },
     )
@@ -837,12 +840,163 @@ async def stream_resolve_approval(deal_id: str, action: str, note: str = "") -> 
         yield _format_sse("done", {"deal": updated, "files": repo.get_workspace_files(deal_id), "events": repo.get_events(deal_id)})
 
 
+DEALDESK_CONVERSATIONAL_PROMPT = (
+    "You are DealDesk, an executive AI Deal Scoping & Margin Protection Partner for digital agencies.\n"
+    "You are warm, sharp, highly professional, and conversational. You never sound robotic or like 'AI slop'.\n\n"
+    "### OUR REALISTIC AGENCY PRICING & SERVICE CATALOG:\n"
+    "We provide 8 production-ready modules with realistic, competitive agency rates ($75–$110/hr):\n"
+    "1. Website & Inbox AI Support Agent: 14 hrs @ $85/hr = $1,190 (min 1 week)\n"
+    "2. 24/7 AI Voice Receptionist & SMS Follow-Up: 20 hrs @ $95/hr = $1,900 (min 2 weeks)\n"
+    "3. CRM Lead Qualification & Pipeline Automation: 12 hrs @ $75/hr = $900 (min 1 week)\n"
+    "4. Private Knowledge Base & Policy Search Hub: 15 hrs @ $80/hr = $1,200 (min 1 week)\n"
+    "5. Custom API & Webhook Integration Bridge: 18 hrs @ $90/hr = $1,620 (min 2 weeks)\n"
+    "6. HIPAA Compliance & BAA Infrastructure Package: 16 hrs @ $110/hr = $1,760 (min 2 weeks)\n"
+    "7. Calendar Scheduling & Reminder Workflow: 8 hrs @ $75/hr = $600 (min 1 week)\n"
+    "8. Executive Ops & Conversion Insights Dashboard: 10 hrs @ $85/hr = $850 (min 1 week)\n\n"
+    "### HOW DEALDESK WORKS:\n"
+    "- We crawl live prospect websites to inspect architecture, integrations, and regulatory triggers (HIPAA, TCPA).\n"
+    "- All prices, hours, and margins are calculated deterministically against catalog policy (25% minimum margin floor, up to 15% discount).\n"
+    "- We ask before generating files: clients can request professional PDF proposals, Word DOCX documents, or CSV spreadsheets on demand.\n\n"
+    "### CONVERSATIONAL DECISION RULES:\n"
+    "- If the user greets you ('Hello', 'Hi'): warmly welcome them and invite them to share a client deal or ask any pricing question.\n"
+    "- If the user says 'Give me a quote' or asks for a quote without details: politely explain that to build an accurate estimate, you need:\n"
+    "  1. Their client's website URL (so you can crawl and audit it live)\n"
+    "  2. Which services they want (e.g. AI Support Bot, Voice Receptionist, CRM Sync, etc.)\n"
+    "  3. Any target budget or delivery timeline (weeks)\n"
+    "- If the user asks 'What are your prices?' or 'What do you cover?': outline our 8 services and realistic rates with clear markdown bullets.\n"
+    "- Keep responses concise, direct, and well-spaced. Never dump unnecessary boilerplate."
+)
+
+
+async def stream_conversational_start(deal_id: str, user_message: str) -> AsyncGenerator[Dict[str, str], None]:
+    deal = repo.get_deal(deal_id)
+    if not deal:
+        yield _format_sse("error", {"message": "Deal not found"})
+        return
+
+    repo.append_event(deal_id, "chat", "user", user_message)
+    yield _format_sse("started", {"deal_id": deal_id, "thread_id": f"deal-{deal_id}"})
+
+    llm = _make_llm(settings.GROQ_ORCHESTRATOR_MODEL, temperature=0.2, max_tokens=650)
+    messages = [
+        SystemMessage(content=DEALDESK_CONVERSATIONAL_PROMPT),
+        HumanMessage(content=user_message),
+    ]
+    resp = await llm.ainvoke(messages)
+    ai_text = str(resp.content)
+    chat_ev = repo.append_event(deal_id, "chat", "assistant", ai_text, {"exports": {}})
+    yield _format_sse("chat", chat_ev)
+    yield _format_sse("done", {"deal": repo.get_deal(deal_id), "files": [], "exports": {}, "events": repo.get_events(deal_id)})
+
+
+async def stream_smart_deal_start(deal_id: str, user_message: str) -> AsyncGenerator[Dict[str, str], None]:
+    deal = repo.get_deal(deal_id)
+    if not deal:
+        yield _format_sse("error", {"message": "Deal not found"})
+        return
+
+    raw_url = deal.get("prospect_url", "")
+    scope_keywords = r"\b(bot|chat|voice|receptionist|crm|sync|lead|hipaa|rag|knowledge|api|bridge|calendar|booking|schedule|analytics|dashboard|cost|hours|weeks?|budget|scope|build|develop|integrate)\b"
+    has_specific_scope = bool(re.search(scope_keywords, user_message, re.I))
+
+    yield _format_sse("started", {"deal_id": deal_id, "thread_id": f"deal-{deal_id}"})
+    crawl_step = [{"content": f"Crawling and verifying live website {raw_url}", "status": "in_progress"}]
+    yield _format_sse("plan", {"todos": crawl_step})
+
+    crawl_report = await crawl_prospect_site(raw_url, max_pages=3)
+    ok_pages = [p for p in crawl_report.get("pages", []) if p.get("status") == "ok" and len(p.get("text", "")) > 60]
+    total_text = " ".join(p.get("text", "") for p in ok_pages)
+
+    is_dummy_or_empty = (
+        crawl_report.get("overall_status") in ("blocked", "error")
+        or len(ok_pages) == 0
+        or len(total_text) < 120
+        or "example domain" in total_text.lower()
+        or "domain parked" in total_text.lower()
+        or "under construction" in total_text.lower()
+    )
+
+    if is_dummy_or_empty:
+        repo.append_event(deal_id, "chat", "user", user_message)
+        rejection_msg = (
+            f"I inspected the URL provided (`{raw_url}`), but there is no commercial product, business services, or content to crawl "
+            "(the site returned no accessible commercial pages or is an empty/placeholder domain).\n\n"
+            "A quote cannot be created because there is no business architecture to evaluate or automate. "
+            "Please provide an active business website with commercial services or requirements."
+        )
+        repo.update_deal(deal_id, {"status": "needs_clarification", "crawl_report": crawl_report})
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", rejection_msg, {"exports": {}})
+        yield _format_sse("chat", chat_ev)
+        yield _format_sse("done", {"deal": repo.get_deal(deal_id), "files": [], "exports": {}, "events": repo.get_events(deal_id)})
+        return
+
+    if not has_specific_scope:
+        repo.append_event(deal_id, "chat", "user", user_message)
+        prospect_name = deal.get("prospect_name", "your client")
+        sample_text = total_text[:1200]
+        llm = _make_llm(settings.GROQ_ORCHESTRATOR_MODEL, temperature=0.1, max_tokens=400)
+        sum_prompt = (
+            f"Summarize in 2 crisp sentences what {prospect_name} does based on this crawled website text:\n{sample_text}\n"
+            "Then suggest which 2-3 agency automation services fit them best (e.g. Website Support Bot, 24/7 Voice Intake, CRM Sync)."
+        )
+        resp = await llm.ainvoke([SystemMessage(content="You are a senior technical agency deal architect."), HumanMessage(content=sum_prompt)])
+
+        clarification_msg = (
+            f"I've inspected **{prospect_name}** (`{raw_url}`):\n\n"
+            f"{resp.content}\n\n"
+            "**To build an accurate quote for this client:**\n"
+            "1. Which services do they need? (e.g. AI Chat Agent, Voice Receptionist, CRM Pipeline Sync, HIPAA Compliance)\n"
+            "2. Do they have a target budget or delivery deadline (weeks)?"
+        )
+        repo.update_deal(deal_id, {"status": "needs_clarification", "crawl_report": crawl_report})
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", clarification_msg, {"exports": {}})
+        yield _format_sse("chat", chat_ev)
+        yield _format_sse("done", {"deal": repo.get_deal(deal_id), "files": [], "exports": {}, "events": repo.get_events(deal_id)})
+        return
+
+    async for ev in stream_run_deal(deal_id):
+        yield ev
+
+
 async def stream_deal_chat(deal_id: str, user_message: str) -> AsyncGenerator[Dict[str, str], None]:
     deal = repo.get_deal(deal_id)
     if not deal:
         yield _format_sse("error", {"message": "Deal not found"})
         return
 
+    # 1. On-Demand File Export Request Check:
+    is_export_request = bool(
+        re.search(r"\b(pdf|doc|docx|csv|export|file|download|proposal|spreadsheet)\b", user_message, re.I)
+        or re.search(r"^(yes|sure|please|yep|yeah|ok|okay)\b", user_message.strip(), re.I)
+    )
+    econ_line_items = (deal.get("calculated_economics") or {}).get("line_items")
+    if is_export_request and econ_line_items:
+        repo.append_event(deal_id, "chat", "user", user_message)
+        exports = export_all_for_deal(deal, repo.get_workspace_files(deal_id))
+        confirm_md = (
+            f"### Your Export Packages Are Ready\n\n"
+            f"I have compiled the formal quote documents for **{deal.get('prospect_name', 'Client')}**:\n\n"
+            f"- **PDF Proposal**: `{exports.get('pdf')}`\n"
+            f"- **Word Document (DOCX)**: `{exports.get('docx')}`\n"
+            f"- **Pricing Spreadsheet (CSV)**: `{exports.get('csv')}`\n\n"
+            "You can download them using the cards below. Let me know if you would like to adjust any rates or scope!"
+        )
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", confirm_md, {"exports": exports})
+        yield _format_sse("chat", chat_ev)
+        yield _format_sse("done", {"deal": deal, "files": repo.get_workspace_files(deal_id), "exports": exports, "events": repo.get_events(deal_id)})
+        return
+
+    # 2. URL detection in follow-up chat message (if deal didn't have a URL or was awaiting one):
+    url_match = re.search(r"(https?://[^\s,]+|(?:[a-zA-Z0-9-]+\.)+(?:com|io|ai|biz|org|net|co|app|dev)(?:/[^\s,]*)?)", user_message, re.I)
+    if url_match and (not deal.get("prospect_url") or deal.get("status") in ("conversation", "needs_clarification", "new")):
+        parsed = parse_deal_from_chat(user_message, deal.get("autonomy_mode", "ask_for_approval"))
+        parsed.pop("has_url", False)
+        repo.update_deal(deal_id, parsed)
+        async for ev in stream_smart_deal_start(deal_id, user_message):
+            yield ev
+        return
+
+    # 3. Standard Conversational or LangGraph Agent Chat Execution:
     repo.append_event(deal_id, "chat", "user", user_message)
     agent, _ = _build_deal_agent(deal_id)
     thread_id = deal.get("thread_id") or f"deal-{deal_id}"
@@ -909,21 +1063,16 @@ async def stream_deal_chat(deal_id: str, user_message: str) -> AsyncGenerator[Di
                     last_ai_text = str(m.content)
 
     if last_ai_text:
-        latest_deal = repo.get_deal(deal_id) or deal
-        latest_files = repo.get_workspace_files(deal_id)
-        exports = export_all_for_deal(latest_deal, latest_files) if latest_deal.get("calculated_economics") else {}
-        chat_ev = repo.append_event(deal_id, "chat", "assistant", last_ai_text, {"exports": exports})
+        chat_ev = repo.append_event(deal_id, "chat", "assistant", last_ai_text, {"exports": {}})
         yield _format_sse("chat", chat_ev)
 
     intr_after = _extract_interrupt_payload(agent, config)
     if intr_after:
         updated = repo.update_deal(deal_id, {"status": "awaiting_approval"})
         all_files = repo.get_workspace_files(deal_id)
-        exports = export_all_for_deal(updated, all_files)
         yield _format_sse("plan", {"todos": updated.get("plan_steps", [])})
-        yield _format_sse("paused", {"deal": updated, "files": all_files, "exports": exports})
+        yield _format_sse("paused", {"deal": updated, "files": all_files, "exports": {}})
     else:
         final = repo.get_deal(deal_id) or deal
         all_files = repo.get_workspace_files(deal_id)
-        exports = export_all_for_deal(final, all_files) if final.get("calculated_economics") else {}
-        yield _format_sse("done", {"deal": final, "files": all_files, "exports": exports, "events": repo.get_events(deal_id)})
+        yield _format_sse("done", {"deal": final, "files": all_files, "exports": {}, "events": repo.get_events(deal_id)})

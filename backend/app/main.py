@@ -11,7 +11,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from app.agent.harness import parse_deal_from_chat, stream_deal_chat, stream_resolve_approval, stream_run_deal
+from app.agent.harness import (
+    parse_deal_from_chat,
+    stream_conversational_start,
+    stream_deal_chat,
+    stream_resolve_approval,
+    stream_run_deal,
+    stream_smart_deal_start,
+)
 from app.config import settings
 from app.db.repository import is_supabase_enabled, repo
 from app.tools.exporter import generate_csv_bytes, generate_docx_bytes, generate_pdf_bytes
@@ -141,21 +148,25 @@ async def resolve_deal_stream(deal_id: str, body: ResolveRequest):
 
 @app.post("/api/chat/start")
 async def start_deal_from_chat(body: ChatStartRequest):
-    """Single-chatbox entry point: creates a deal from natural text/URL and immediately streams the Deep Agent run."""
+    """Single-chatbox entry point: handles pure conversational questions, quotes, or direct URLs."""
     parsed = parse_deal_from_chat(body.message, body.autonomy_mode)
     has_url = parsed.pop("has_url", False)
     if not has_url:
-        raise HTTPException(
-            status_code=422,
-            detail="Please include the client's website URL in your message (e.g. https://company.com) so DealDesk can inspect it live.",
-        )
+        deal = repo.create_deal({
+            "title": f"Consultation: {body.message[:45].strip()}",
+            "prospect_name": "Prospect Lead",
+            "prospect_url": "",
+            "discovery_notes": body.message.strip(),
+            "target_budget": None,
+            "target_weeks": None,
+            "requested_discount_pct": 0.0,
+            "autonomy_mode": body.autonomy_mode,
+            "status": "conversation",
+        })
+        return EventSourceResponse(stream_conversational_start(deal["id"], body.message))
+
     deal = repo.create_deal(parsed)
-
-    async def _run():
-        async for ev in stream_run_deal(deal["id"]):
-            yield ev
-
-    return EventSourceResponse(_run())
+    return EventSourceResponse(stream_smart_deal_start(deal["id"], body.message))
 
 
 @app.post("/api/deals/{deal_id}/chat")

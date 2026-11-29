@@ -43,6 +43,7 @@ const STATUS_DOT: Record<DealStatus, string> = {
   running: "bg-[var(--z-blue-500)] animate-pulse",
   awaiting_approval: "bg-amber-500",
   needs_clarification: "bg-amber-500",
+  conversation: "bg-sky-400",
   ready: "bg-emerald-500",
   approved: "bg-emerald-600",
   rejected: "bg-rose-500",
@@ -94,7 +95,15 @@ export function DealWorkspace() {
     apiHealth()
       .then((h) => setHealthInfo(h))
       .catch(() => {});
-    refreshDealsList().catch(() => {});
+
+    // Restore active chat on load / page refresh
+    const savedId = typeof window !== "undefined" ? localStorage.getItem("dealdesk_selected_id") : null;
+    refreshDealsList().then((list) => {
+      const match = savedId && list.some((d) => d.id === savedId) ? savedId : (list.length > 0 ? list[0].id : null);
+      if (match) {
+        openDeal(match);
+      }
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -105,17 +114,30 @@ export function DealWorkspace() {
 
   async function openDeal(id: string) {
     setSelectedId(id);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("dealdesk_selected_id", id);
+    }
     setStreamError("");
     setDetailsExpanded(false);
-    const detail = await fetchDealDetail(id);
-    setActiveDeal(detail.deal);
-    setFiles(detail.files);
-    setEvents(detail.events);
-    setTraceExpanded(detail.deal.status === "running");
+    try {
+      const detail = await fetchDealDetail(id);
+      setActiveDeal(detail.deal);
+      setFiles(detail.files);
+      setEvents(detail.events);
+      setTraceExpanded(detail.deal.status === "running");
+    } catch {
+      // If deal doesn't exist, remove stored id
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("dealdesk_selected_id");
+      }
+    }
   }
 
   function startNewChat() {
     setSelectedId(null);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("dealdesk_selected_id");
+    }
     setActiveDeal(null);
     setFiles([]);
     setEvents([]);
@@ -127,6 +149,9 @@ export function DealWorkspace() {
   function handleSseEvent(eventName: string, data: Record<string, unknown>) {
     if (eventName === "started" && typeof data.deal_id === "string") {
       setSelectedId(data.deal_id);
+      if (typeof window !== "undefined") {
+        localStorage.setItem("dealdesk_selected_id", data.deal_id);
+      }
       setTraceExpanded(true);
     } else if (eventName === "plan" && Array.isArray(data.todos)) {
       setActiveDeal((prev) =>
@@ -149,6 +174,9 @@ export function DealWorkspace() {
         const d = data.deal as Deal;
         setActiveDeal(d);
         setSelectedId(d.id);
+        if (typeof window !== "undefined") {
+          localStorage.setItem("dealdesk_selected_id", d.id);
+        }
       }
       if (Array.isArray(data.files)) setFiles(data.files as WorkspaceFile[]);
     } else if (eventName === "paused" || eventName === "done") {
@@ -156,8 +184,13 @@ export function DealWorkspace() {
         const d = data.deal as Deal;
         setActiveDeal(d);
         setSelectedId(d.id);
+        if (typeof window !== "undefined") {
+          localStorage.setItem("dealdesk_selected_id", d.id);
+        }
       }
       if (Array.isArray(data.files)) setFiles(data.files as WorkspaceFile[]);
+      if (Array.isArray(data.events)) setEvents(data.events as DealEvent[]);
+      setTraceExpanded(false);
       if (Array.isArray(data.events)) setEvents(data.events as DealEvent[]);
       setTraceExpanded(false);
     } else if (eventName === "error") {
@@ -315,19 +348,19 @@ export function DealWorkspace() {
             className="fixed inset-0 z-30 bg-slate-950/25 md:hidden"
             onClick={() => setSidebarOpen(false)}
           />
-          <aside className="fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-white/95 md:static">
-          <div className="flex h-14 items-center justify-between px-4 border-b border-[var(--border-subtle)]">
+          <aside className="fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-[#1e293b] bg-[#0a0f1d] md:static">
+          <div className="flex h-14 items-center justify-between px-4 border-b border-[#1e293b]">
             <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[var(--z-blue-500)] to-[var(--z-blue-700)] text-white font-bold text-xs">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#0284c7] to-[#0369a1] text-white font-bold text-xs shadow-xs">
                 D
               </div>
-              <span className="text-sm font-bold tracking-tight text-[var(--z-ink-900)]">
+              <span className="text-sm font-bold tracking-tight text-[#f8fafc]">
                 DealDesk
               </span>
             </div>
             <button
               onClick={() => setSidebarOpen(false)}
-              className="rounded-lg p-1.5 text-[var(--z-ink-500)] hover:bg-[var(--z-ink-100)] cursor-pointer"
+              className="rounded-lg p-1.5 text-[#94a3b8] hover:bg-[#161f33] cursor-pointer"
               aria-label="Collapse sidebar"
             >
               <PanelLeft className="h-4 w-4" />
@@ -337,7 +370,7 @@ export function DealWorkspace() {
           <div className="p-3">
             <Button
               onClick={startNewChat}
-              className="w-full justify-start"
+              className="w-full justify-start bg-[#0284c7] hover:bg-[#0369a1] text-white border-0"
               size="sm"
             >
               <MessageSquarePlus className="h-4 w-4" />
@@ -346,11 +379,11 @@ export function DealWorkspace() {
           </div>
 
           <div className="flex-1 overflow-y-auto px-3 space-y-1">
-            <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--z-ink-500)]">
+            <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
               Recent Chats ({deals.length})
             </div>
             {deals.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-[var(--z-ink-500)]">
+              <p className="px-2 py-3 text-xs text-[#64748b]">
                 No deals yet. Start a conversation on the right.
               </p>
             ) : (
@@ -371,8 +404,8 @@ export function DealWorkspace() {
                     className={cn(
                       "group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition-colors cursor-pointer",
                       isSelected
-                        ? "bg-[var(--z-blue-50)] text-[var(--z-blue-900)] font-semibold border border-[var(--z-blue-200)]"
-                        : "text-[var(--z-ink-700)] hover:bg-[var(--z-off-white)]"
+                        ? "bg-[#161f33] text-[#38bdf8] font-semibold border border-[#1e293b]"
+                        : "text-[#94a3b8] hover:bg-[#111827] hover:text-[#f8fafc]"
                     )}
                   >
                     <div className="flex min-w-0 items-center gap-2">
@@ -386,7 +419,7 @@ export function DealWorkspace() {
                     </div>
                     <button
                       onClick={(e) => handleDelete(d.id, e)}
-                      className="opacity-0 group-hover:opacity-100 rounded p-1 text-[var(--z-ink-300)] hover:text-rose-600 cursor-pointer"
+                      className="opacity-0 group-hover:opacity-100 rounded p-1 text-[#64748b] hover:text-rose-400 cursor-pointer"
                       aria-label={`Delete ${d.prospect_name}`}
                     >
                       <Trash2 className="h-3 w-3" />
@@ -397,19 +430,19 @@ export function DealWorkspace() {
             )}
           </div>
 
-          <div className="border-t border-[var(--border-subtle)] p-3 space-y-2">
+          <div className="border-t border-[#1e293b] p-3 space-y-2">
             <Button
               variant="outline"
               size="sm"
-              className="w-full justify-start"
+              className="w-full justify-start border-[#1e293b] bg-[#111827] text-[#cbd5e1] hover:bg-[#161f33]"
               onClick={() => setCatalogOpen(true)}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--z-blue-700)]" />
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#38bdf8]" />
               Catalog & Rules
             </Button>
             {healthInfo && (
-              <div className="flex items-center gap-1.5 px-2 text-[10px] text-[var(--z-ink-500)]">
-                <Database className="h-3 w-3 text-[var(--z-blue-700)]" />
+              <div className="flex items-center gap-1.5 px-2 text-[10px] text-[#64748b]">
+                <Database className="h-3 w-3 text-[#38bdf8]" />
                 <span>
                   {healthInfo.persistence === "supabase"
                     ? "Supabase Connected"
@@ -425,18 +458,18 @@ export function DealWorkspace() {
       {/* Main Single-Chat Workspace */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Minimal Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-white/80 backdrop-blur-md px-4 sm:px-6">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#1e293b] bg-[#0f172a]/90 backdrop-blur-md px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             {!sidebarOpen && (
               <button
                 onClick={() => setSidebarOpen(true)}
-                className="rounded-lg p-1.5 text-[var(--z-ink-500)] hover:bg-[var(--z-ink-100)] cursor-pointer"
+                className="rounded-lg p-1.5 text-[#94a3b8] hover:bg-[#161f33] cursor-pointer"
                 aria-label="Open sidebar"
               >
                 <PanelLeft className="h-4 w-4" />
               </button>
             )}
-            <span className="truncate text-sm font-semibold text-[var(--z-ink-900)]">
+            <span className="truncate text-sm font-semibold text-[#f8fafc]">
               {activeDeal ? activeDeal.title : "New Deal Desk Analysis"}
             </span>
             {activeDeal?.prospect_url && (
@@ -444,7 +477,7 @@ export function DealWorkspace() {
                 href={activeDeal.prospect_url}
                 target="_blank"
                 rel="noreferrer"
-                className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[var(--z-blue-200)] bg-[var(--z-blue-50)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--z-blue-700)] hover:border-[var(--z-blue-500)]"
+                className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#1e293b] bg-[#161f33] px-2.5 py-0.5 text-[11px] font-medium text-[#38bdf8] hover:border-[#38bdf8]"
               >
                 <Globe className="h-3 w-3" />
                 {activeDeal.prospect_url.replace(/^https?:\/\//, "")}
@@ -476,44 +509,35 @@ export function DealWorkspace() {
         <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
           <div className="mx-auto max-w-3xl space-y-5">
             {!activeDeal && !streaming ? (
-              /* Clean Centered Welcome Screen */
-              <div className="pt-10 sm:pt-16 text-center space-y-5">
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--z-blue-200)] bg-[var(--z-blue-50)] px-3 py-1 text-xs font-semibold text-[var(--z-blue-700)]">
+              /* Clean Minimalist Welcome Screen (Gemini / Codex style) */
+              <div className="pt-16 sm:pt-24 text-center space-y-4">
+                <div className="inline-flex items-center gap-2 rounded-full border border-[#1e293b] bg-[#111827] px-3.5 py-1 text-xs font-medium text-[#38bdf8] shadow-xs">
                   <Sparkles className="h-3.5 w-3.5" />
-                  Z360 LangGraph Deep Agent
+                  DealDesk Intelligence
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--z-ink-900)]">
-                  Drop a client website and what they want.
+                <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[#f8fafc]">
+                  Where should we start?
                 </h1>
-                <p className="mx-auto max-w-xl text-sm leading-relaxed text-[var(--z-ink-500)]">
-                  I inspect their live website, check your database service catalog and margin rules, flag traps before you promise anything, and generate real <strong>PDF</strong>, <strong>Word (.docx)</strong>, and <strong>CSV</strong> files.
+                <p className="mx-auto max-w-lg text-sm text-[#94a3b8] leading-relaxed">
+                  Scope a client project, inspect live websites, or ask about agency rates.
                 </p>
 
-                <div className="mx-auto max-w-xl pt-4 text-left space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--z-ink-500)]">
-                    Try a real website prompt (editable):
-                  </div>
+                <div className="mx-auto flex max-w-md flex-wrap justify-center gap-2 pt-4">
                   <button
                     type="button"
                     onClick={() =>
-                      setComposerText(
-                        "Analyze https://z360.biz/platform/ — inbound lead wants a private knowledge base + CRM pipeline sync + calendar booking in 4 weeks, budget $14,000."
-                      )
+                      setComposerText("Analyze https://z360.biz/platform — private knowledge base + CRM sync in 4 weeks, budget $12,000.")
                     }
-                    className="block w-full rounded-xl border border-[var(--border-subtle)] bg-white px-4 py-3 text-left text-xs text-[var(--z-ink-700)] hover:border-[var(--z-blue-300)] hover:bg-[var(--z-blue-50)]/50 transition-colors cursor-pointer"
+                    className="rounded-full border border-[#1e293b] bg-[#111827] px-3.5 py-1.5 text-xs text-[#cbd5e1] hover:border-[#38bdf8] hover:text-[#f8fafc] transition-colors cursor-pointer"
                   >
-                    &ldquo;Analyze <strong>https://z360.biz/platform/</strong> — private knowledge base + CRM sync + calendar booking in 4 weeks, budget $14,000.&rdquo;
+                    “Scope z360.biz for AI chat + CRM sync”
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      setComposerText(
-                        "Check https://www.simplepractice.com — multi-location clinic wants 24/7 AI voice intake + write-back to a legacy desktop billing DB with no REST API + HIPAA BAA in 2 weeks, budget $7,500."
-                      )
-                    }
-                    className="block w-full rounded-xl border border-[var(--border-subtle)] bg-white px-4 py-3 text-left text-xs text-[var(--z-ink-700)] hover:border-[var(--z-blue-300)] hover:bg-[var(--z-blue-50)]/50 transition-colors cursor-pointer"
+                    onClick={() => setComposerText("What kind of work do you do and what are your prices?")}
+                    className="rounded-full border border-[#1e293b] bg-[#111827] px-3.5 py-1.5 text-xs text-[#cbd5e1] hover:border-[#38bdf8] hover:text-[#f8fafc] transition-colors cursor-pointer"
                   >
-                    &ldquo;Check <strong>https://www.simplepractice.com</strong> — AI voice intake + legacy desktop DB sync + HIPAA in 2 weeks, budget $7,500.&rdquo;
+                    “What services and rates do you offer?”
                   </button>
                 </div>
               </div>
@@ -529,22 +553,81 @@ export function DealWorkspace() {
                     )}
                   >
                     {m.role === "user" ? (
-                      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[var(--z-blue-900)] px-4 py-3 text-xs leading-relaxed text-white shadow-xs">
+                      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#0284c7] px-4 py-3 text-xs leading-relaxed text-white shadow-xs">
                         <div className="whitespace-pre-wrap">{m.content}</div>
                       </div>
                     ) : (
-                      <div className="w-full rounded-2xl border border-[var(--z-blue-100)] bg-white p-5 shadow-xs space-y-4">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--z-blue-900)]">
-                          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--z-blue-50)] text-[var(--z-blue-700)] border border-[var(--z-blue-200)]">
+                      <div className="w-full rounded-2xl border border-[#1e293b] bg-[#111827] p-5 shadow-xs space-y-4">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[#f8fafc]">
+                          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#161f33] text-[#38bdf8] border border-[#1e293b]">
                             <Bot className="h-3.5 w-3.5" />
                           </div>
-                          DealDesk Agent
+                          DealDesk
                         </div>
                         <MarkdownView content={m.content} />
+
+                        {/* Export Buttons attached on demand when user confirms */}
+                        {Boolean(m.metadata?.exports && Object.keys(m.metadata.exports).length > 0) && activeDeal && (
+                          <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-3 border-t border-[#1e293b]">
+                            <a
+                              href={exportDownloadUrl(activeDeal.id, "pdf")}
+                              download
+                              className="flex items-center justify-between rounded-xl border border-[#1e293b] bg-[#161f33] px-3.5 py-2.5 text-xs font-semibold text-[#f8fafc] hover:border-[#38bdf8] transition-colors"
+                            >
+                              <span className="flex items-center gap-2">
+                                <FileText className="h-4 w-4 text-rose-400" />
+                                Proposal (.pdf)
+                              </span>
+                              <Download className="h-3.5 w-3.5 text-[#94a3b8]" />
+                            </a>
+                            <a
+                              href={exportDownloadUrl(activeDeal.id, "docx")}
+                              download
+                              className="flex items-center justify-between rounded-xl border border-[#1e293b] bg-[#161f33] px-3.5 py-2.5 text-xs font-semibold text-[#f8fafc] hover:border-[#38bdf8] transition-colors"
+                            >
+                              <span className="flex items-center gap-2">
+                                <FileText className="h-4 w-4 text-sky-400" />
+                                Proposal (.docx)
+                              </span>
+                              <Download className="h-3.5 w-3.5 text-[#94a3b8]" />
+                            </a>
+                            <a
+                              href={exportDownloadUrl(activeDeal.id, "csv")}
+                              download
+                              className="flex items-center justify-between rounded-xl border border-[#1e293b] bg-[#161f33] px-3.5 py-2.5 text-xs font-semibold text-[#f8fafc] hover:border-[#38bdf8] transition-colors"
+                            >
+                              <span className="flex items-center gap-2">
+                                <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
+                                Pricing (.csv)
+                              </span>
+                              <Download className="h-3.5 w-3.5 text-[#94a3b8]" />
+                            </a>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 ))}
+
+                {/* Claude / Codex Style Thinking & Loading Indicator */}
+                {streaming && (
+                  <div className="flex justify-start">
+                    <div className="rounded-2xl border border-[#1e293b] bg-[#111827] px-4 py-3 shadow-xs">
+                      <div className="flex items-center gap-2.5 text-xs text-[#cbd5e1]">
+                        <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[#161f33] text-[#38bdf8]">
+                          <Bot className="h-3 w-3 animate-pulse" />
+                        </div>
+                        <span className="font-medium text-[#f8fafc]">DealDesk</span>
+                        <div className="flex items-center gap-1 pl-1">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#38bdf8] animate-bounce [animation-delay:-0.3s]" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#38bdf8] animate-bounce [animation-delay:-0.15s]" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#38bdf8] animate-bounce" />
+                        </div>
+                        <span className="text-[11px] text-[#94a3b8]">Thinking...</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Collapsible Inline "Working..." Plan & Tool Steps Card */}
                 {(streaming ||
@@ -841,13 +924,13 @@ export function DealWorkspace() {
         </div>
 
         {/* Sticky Bottom Single Chat Composer */}
-        <div className="shrink-0 border-t border-[var(--border-subtle)] bg-white/95 px-4 py-3 sm:px-6">
+        <div className="shrink-0 border-t border-[#1e293b] bg-[#0b0f19]/95 backdrop-blur-md px-4 py-3 sm:px-6">
           <form
             onSubmit={handleSubmitComposer}
             className="mx-auto max-w-3xl space-y-2"
           >
             {!activeDeal && showOptions && (
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--z-blue-200)] bg-[var(--z-blue-50)]/60 p-3 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#1e293b] bg-[#111827] p-3 sm:grid-cols-5">
                 <Input
                   id="opt-url"
                   name="prospect_url"
@@ -883,17 +966,13 @@ export function DealWorkspace() {
               </div>
             )}
 
-            <div className="flex items-end gap-2 rounded-2xl border border-[var(--border-default)] bg-white p-2 shadow-xs focus-within:border-[var(--z-blue-500)] focus-within:ring-2 focus-within:ring-[var(--z-blue-200)]">
+            <div className="flex items-end gap-2 rounded-2xl border border-[#1e293b] bg-[#111827] p-2 shadow-xs focus-within:border-[#0284c7] focus-within:ring-1 focus-within:ring-[#0284c7]">
               <Textarea
                 id="main-chat-input"
                 name="message"
                 rows={2}
                 disabled={streaming}
-                placeholder={
-                  activeDeal
-                    ? "Ask a question, trim scope, change timeline, or say 'regenerate PDF/CSV'..."
-                    : "Paste client website URL + what they need (e.g. 'Check https://company.com — AI chat + CRM sync in 4 weeks, budget $12k')..."
-                }
+                placeholder="Ask for a quote or type a message..."
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={(e) => {
@@ -902,7 +981,7 @@ export function DealWorkspace() {
                     handleSubmitComposer();
                   }
                 }}
-                className="min-h-[44px] max-h-36 resize-none border-0 bg-transparent px-2 py-1.5 text-sm focus:ring-0"
+                className="min-h-[44px] max-h-36 resize-none border-0 bg-transparent px-2 py-1.5 text-sm text-[#f8fafc] placeholder:text-[#64748b] focus:ring-0"
               />
               <div className="flex shrink-0 items-center gap-1.5 pb-0.5">
                 {!activeDeal && (
@@ -926,7 +1005,7 @@ export function DealWorkspace() {
                         e.target.value as "ask_for_approval" | "auto"
                       )
                     }
-                    className="hidden sm:block h-8 rounded-lg border border-[var(--border-default)] bg-[var(--z-off-white)] px-2 text-xs text-[var(--z-ink-700)]"
+                    className="hidden sm:block h-8 rounded-lg border border-[#1e293b] bg-[#161f33] px-2 text-xs text-[#cbd5e1]"
                   >
                     <option value="ask_for_approval">Ask approval</option>
                     <option value="auto">Auto</option>
@@ -937,6 +1016,7 @@ export function DealWorkspace() {
                   size="icon"
                   disabled={streaming || (!composerText.trim() && !optUrl.trim())}
                   aria-label="Send message"
+                  className="bg-[#0284c7] hover:bg-[#0369a1] text-white"
                 >
                   {streaming ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

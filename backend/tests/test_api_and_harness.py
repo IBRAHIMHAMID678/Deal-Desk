@@ -23,7 +23,7 @@ def test_health_and_catalog_endpoints():
     assert cat.status_code == 200
     cdata = cat.json()
     assert len(cdata["services"]) >= 8
-    assert cdata["rules"]["min_gross_margin_pct"] == 35.0
+    assert cdata["rules"]["min_gross_margin_pct"] == 25.0
 
 
 def test_create_and_delete_deal():

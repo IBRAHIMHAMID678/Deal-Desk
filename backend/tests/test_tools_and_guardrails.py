@@ -44,20 +44,20 @@ def test_parse_html_preserves_tables_and_strips_scripts():
 
 def test_deterministic_pricing_rejects_unknown_ids_and_calculates_margin():
     econ = calculate_deal_economics(
-        selected_service_ids=["svc-ai-chat-agent", "svc-invented-fake"],
+        selected_service_ids=["svc-voice-receptionist", "svc-invented-fake"],
         requested_discount_pct=20.0,
         target_weeks=1,
-        target_budget=3000.0,
+        target_budget=2000.0,
     )
     assert econ["invalid_service_ids"] == ["svc-invented-fake"]
     assert len(econ["line_items"]) == 1
     assert econ["timeline_risk"] is True
     assert econ["rush_fee_pct"] == 25.0
-    # Base: 24 * 165 = 3960; +25% rush = 4950; -20% discount = 3960; cost = 24 * 65 = 1560
-    assert econ["subtotal_price"] == 3960.0
-    assert econ["final_price"] == 3960.0
-    assert econ["total_internal_cost"] == 1560.0
-    assert econ["budget_gap"] == 960.0
+    # Base: 20h * $95 = $1,900; +25% rush ($475) = $2,375; -20% discount ($475) = $1,900; cost = 20 * 45 = 900
+    assert econ["subtotal_price"] == 1900.0
+    assert econ["final_price"] == 1900.0
+    assert econ["total_internal_cost"] == 900.0
+    assert econ["budget_gap"] == -100.0
 
 
 def test_guardrails_pause_on_violations():
